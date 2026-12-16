@@ -290,23 +290,7 @@ def test_pure_scanner_tripwire_blocks():
 # ---------------------------------------------------------------------------
 
 def test_write_signals_shape():
-    from autosync.scan import run_scanners, write_signals, ScanResult
-    from autosync.model import Finding
-
-    # Build a minimal ScanResult with one finding
-    f = Finding(
-        scanner="gitleaks",
-        severity="critical",
-        path="server/config.py",
-        line=10,
-        detail="AWS access key detected",
-        hard_tripwire=True,
-    )
-    result = ScanResult(
-        findings=[f],
-        deterministic_pass=False,
-        signals={},  # will be populated by run_scanners in real usage; we build manually here
-    )
+    from autosync.scan import run_scanners, write_signals
 
     # Regenerate signals from a real run_scanners call with one mocked gitleaks hit
     gitleaks_output = json.dumps([

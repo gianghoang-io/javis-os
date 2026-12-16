@@ -118,7 +118,7 @@ def run_tool(name: str, args: list[str], cwd: Path) -> ToolResult:
     proc = subprocess.run(
         args,
         cwd=str(cwd),
-        capture_output=True,
+        stdout=subprocess.PIPE,
         timeout=120,
     )
     stdout = proc.stdout.decode("utf-8", errors="replace")
