@@ -1,0 +1,49 @@
+# Egress allowlist for upstream-sync security gate.
+# One entry per line. Blank lines and lines starting with '#' are ignored.
+# Glob syntax: a leading '*.' matches any single subdomain label (e.g. *.zdn.vn
+# matches chat.zdn.vn but NOT a.b.zdn.vn).
+
+# ---------------------------------------------------------------------------
+# AI providers
+# ---------------------------------------------------------------------------
+api.anthropic.com
+api.openai.com
+api.groq.com
+generativelanguage.googleapis.com
+api.x.ai
+openrouter.ai
+api.deepseek.com
+
+# ---------------------------------------------------------------------------
+# Project infrastructure
+# ---------------------------------------------------------------------------
+git.javisos.com
+raw.githubusercontent.com
+pypi.org
+
+# ---------------------------------------------------------------------------
+# App integrations
+# ---------------------------------------------------------------------------
+*.zdn.vn
+graph.facebook.com
+api.telegram.org
+
+# ---------------------------------------------------------------------------
+# OAuth hosts
+# ---------------------------------------------------------------------------
+accounts.google.com
+www.facebook.com
+slack.com
+open.larksuite.com
+
+# ---------------------------------------------------------------------------
+# Placeholders - these must NEVER produce a finding regardless of allowlist
+# matching, but are listed here too for defensive belt-and-suspenders coverage.
+# ---------------------------------------------------------------------------
+*.example
+*.test
+example.invalid
+localhost
+127.0.0.1
+::1
+0.0.0.0
