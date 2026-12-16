@@ -4,7 +4,7 @@ title: "Fix autosync GhCli merge wiring"
 ---
 ## vi
 
-### Sua loi
+### Sửa lỗi
 
 - **Sa loi ke noi GhCli trong autosync.** Nhanh dong bo gio mang noi dung upstream thay vi cay co so. Quet ngoai chay tren cay da merge. URL upstream (https://) duoc xu ly bang FETCH_HEAD thay vi `git rev-parse`. `REVIEW_MODEL` duoc doc tu bien moi truong. `--dry-run` chay toan bo pipeline. Timeout cong cu co the cau hinh qua `SCAN_TOOL_TIMEOUT`.
 
