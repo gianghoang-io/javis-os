@@ -413,11 +413,13 @@ def drop_update_stash(stash_oid, restored):
 
 
 def release_source():
-    """The same official release branch that /version checks in main.py.
+    """The release branch this install updates from - the same source /version checks in main.py.
 
-    git.javisos.com (0.685.0) serves the branch from GitHub, GitLab or the Cloudflare R2 copy, whichever answers, so
-    updates keep working when one provider is down or locks the account."""
-    return "https://git.javisos.com/javis-os.git", "main"
+    Fork default: this fork's own GitHub repo. Override with JAVIS_UPDATE_REMOTE / JAVIS_UPDATE_BRANCH
+    (e.g. to point at a private mirror). `git fetch` + `git merge` run against whatever this returns."""
+    remote = os.getenv("JAVIS_UPDATE_REMOTE", "").strip() or "https://github.com/gianghoang-io/javis-os.git"
+    branch = os.getenv("JAVIS_UPDATE_BRANCH", "").strip() or "main"
+    return remote, branch
 
 
 def _switch_to_rebuilt_history(branch):
