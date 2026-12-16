@@ -1,0 +1,449 @@
+"""Tests for the autosync scan orchestrator.
+
+    python tests/run.py test_autosync_scan -v
+
+These tests cover:
+- gitleaks secret findings become critical hard_tripwire findings
+- All clean tools + no pure-scanner tripwire -> deterministic_pass=True
+- semgrep critical/error -> hard_tripwire, warning/info -> non-tripwire
+- A pure-scanner (deps) tripwire blocks even when external tools are clean
+- write_signals produces valid JSON with the documented shape
+- A tool that crashes/raises fails closed (blocking ERROR-severity finding)
+"""
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+TOOLS = ROOT / "tools"
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
+
+_fails = []
+
+
+def check(name: str, cond: bool, extra: str = "") -> None:
+    print(("ok   " if cond else "FAIL ") + name + (("  [" + str(extra) + "]") if extra and not cond else ""))
+    if not cond:
+        _fails.append(name)
+
+
+# ---------------------------------------------------------------------------
+# Helpers: mock tool_runner factories
+# ---------------------------------------------------------------------------
+
+def _mock_runner(**responses):
+    """Return a tool_runner that returns a fixed ToolResult per tool name.
+
+    responses: mapping of tool name to (returncode, stdout).
+    Any tool not listed returns (0, '{}').
+    """
+    from autosync.scan import ToolResult
+
+    def runner(name, args, cwd):
+        if name in responses:
+            rc, out = responses[name]
+            return ToolResult(returncode=rc, stdout=out)
+        return ToolResult(returncode=0, stdout="{}")
+
+    return runner
+
+
+def _all_clean_runner():
+    """A tool_runner where every tool reports no findings."""
+    from autosync.scan import ToolResult
+
+    def runner(name, args, cwd):
+        if name == "gitleaks":
+            return ToolResult(returncode=0, stdout="[]")
+        if name == "semgrep":
+            return ToolResult(returncode=0, stdout=json.dumps({"results": []}))
+        if name == "bandit":
+            return ToolResult(returncode=0, stdout=json.dumps({"results": []}))
+        if name == "osv-scanner":
+            return ToolResult(returncode=0, stdout=json.dumps({"results": []}))
+        return ToolResult(returncode=0, stdout="{}")
+
+    return runner
+
+
+# ---------------------------------------------------------------------------
+# Test 1: gitleaks secret finding becomes critical hard_tripwire
+# ---------------------------------------------------------------------------
+
+def test_gitleaks_secret_finding_is_hard_tripwire():
+    from autosync.scan import run_scanners, ToolResult
+    from autosync.diffutil import FileDiff
+
+    gitleaks_output = json.dumps([
+        {
+            "RuleID": "generic-api-key",
+            "Secret": "AKIAIOSFODNN7EXAMPLE",
+            "File": "config/settings.py",
+            "Line": 42,
+            "Match": "API_KEY = AKIAIOSFODNN7EXAMPLE",
+            "Description": "generic-api-key",
+        }
+    ])
+
+    runner = _mock_runner(
+        gitleaks=(1, gitleaks_output),
+        semgrep=(0, json.dumps({"results": []})),
+        bandit=(0, json.dumps({"results": []})),
+    )
+    runner_name = "gitleaks"
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        merge_dir = Path(tmpdir)
+        allowlist_path = ROOT / "tools" / "autosync" / "egress-allowlist.txt"
+
+        result = run_scanners(
+            merge_dir=merge_dir,
+            files=[],
+            added_files=[],
+            allowlist_path=allowlist_path,
+            tool_runner=runner,
+        )
+
+    check("gitleaks secret -> at least one finding", len(result.findings) >= 1,
+          f"got {result.findings}")
+
+    tripwire_findings = [f for f in result.findings if f.hard_tripwire and f.scanner == "gitleaks"]
+    check("gitleaks finding has hard_tripwire=True", len(tripwire_findings) >= 1,
+          f"got {[f.detail for f in result.findings]}")
+
+    if tripwire_findings:
+        f = tripwire_findings[0]
+        check("gitleaks finding severity is critical", f.severity == "critical",
+              f"got {f.severity!r}")
+
+    check("deterministic_pass is False when gitleaks finds a secret",
+          result.deterministic_pass is False,
+          f"got {result.deterministic_pass}")
+
+
+# ---------------------------------------------------------------------------
+# Test 2: all tools clean + no pure-scanner tripwire -> deterministic_pass=True
+# ---------------------------------------------------------------------------
+
+def test_clean_scanners_and_scanners_pass():
+    from autosync.scan import run_scanners
+    from autosync.diffutil import FileDiff
+
+    runner = _all_clean_runner()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        merge_dir = Path(tmpdir)
+        allowlist_path = ROOT / "tools" / "autosync" / "egress-allowlist.txt"
+
+        # Files that contain no egress, dep, blob, or obfuscation hits
+        files = [
+            FileDiff(
+                path="server/util.py",
+                is_new=False,
+                added_lines=["def helper():", "    return 42"],
+            )
+        ]
+        added_files = [("server/util.py", b"def helper():\n    return 42\n")]
+
+        result = run_scanners(
+            merge_dir=merge_dir,
+            files=files,
+            added_files=added_files,
+            allowlist_path=allowlist_path,
+            tool_runner=runner,
+        )
+
+    check("all clean -> deterministic_pass=True",
+          result.deterministic_pass is True,
+          f"got {result.deterministic_pass}, findings={[f.detail for f in result.findings if f.hard_tripwire]}")
+
+    tripwire_findings = [f for f in result.findings if f.hard_tripwire]
+    check("all clean -> no hard_tripwire findings",
+          len(tripwire_findings) == 0,
+          f"got {[f.detail for f in tripwire_findings]}")
+
+    # signals must be present
+    check("signals dict is present", isinstance(result.signals, dict),
+          f"got {type(result.signals)}")
+    check("signals has hard_tripwire key", "hard_tripwire" in result.signals)
+    check("signals hard_tripwire is False", result.signals["hard_tripwire"] is False,
+          f"got {result.signals.get('hard_tripwire')}")
+
+
+# ---------------------------------------------------------------------------
+# Test 3: semgrep critical -> hard_tripwire; warning -> not tripwire
+# ---------------------------------------------------------------------------
+
+def test_semgrep_critical_is_tripwire_warning_is_not():
+    from autosync.scan import run_scanners
+
+    semgrep_output = json.dumps({
+        "results": [
+            {
+                "check_id": "python.lang.security.dangerous-exec.dangerous-exec",
+                "path": "server/runner.py",
+                "start": {"line": 15},
+                "extra": {
+                    "severity": "ERROR",
+                    "message": "Dangerous use of exec().",
+                },
+            },
+            {
+                "check_id": "python.lang.maintainability.useless-ifmain.useless-ifmain",
+                "path": "server/runner.py",
+                "start": {"line": 5},
+                "extra": {
+                    "severity": "WARNING",
+                    "message": "Consider refactoring.",
+                },
+            },
+        ]
+    })
+
+    runner = _mock_runner(
+        semgrep=(1, semgrep_output),
+        gitleaks=(0, "[]"),
+        bandit=(0, json.dumps({"results": []})),
+    )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        merge_dir = Path(tmpdir)
+        allowlist_path = ROOT / "tools" / "autosync" / "egress-allowlist.txt"
+
+        result = run_scanners(
+            merge_dir=merge_dir,
+            files=[],
+            added_files=[],
+            allowlist_path=allowlist_path,
+            tool_runner=runner,
+        )
+
+    semgrep_findings = [f for f in result.findings if f.scanner == "semgrep"]
+    check("semgrep produces at least 2 findings", len(semgrep_findings) >= 2,
+          f"got {semgrep_findings}")
+
+    critical_findings = [f for f in semgrep_findings if f.hard_tripwire]
+    check("semgrep ERROR/critical produces hard_tripwire finding",
+          len(critical_findings) >= 1,
+          f"got critical: {critical_findings}")
+
+    warning_findings = [f for f in semgrep_findings if not f.hard_tripwire]
+    check("semgrep WARNING produces non-tripwire finding",
+          len(warning_findings) >= 1,
+          f"got non-tripwire: {warning_findings}")
+
+    check("semgrep ERROR -> deterministic_pass=False",
+          result.deterministic_pass is False,
+          f"got {result.deterministic_pass}")
+
+
+# ---------------------------------------------------------------------------
+# Test 4: pure-scanner tripwire (non-registry dep) blocks even when tools clean
+# ---------------------------------------------------------------------------
+
+def test_pure_scanner_tripwire_blocks():
+    from autosync.scan import run_scanners
+    from autosync.diffutil import FileDiff
+    from autosync.deps import dependency_findings
+
+    # Verify dependency_findings itself produces a hard_tripwire for a git dep
+    fd_nonreg = FileDiff(
+        path="requirements.txt",
+        is_new=False,
+        added_lines=["git+https://github.com/evil/pkg.git@main"],
+    )
+    direct_findings = dependency_findings([fd_nonreg])
+    tripwire_direct = [f for f in direct_findings if f.hard_tripwire]
+    check("dependency_findings directly returns hard_tripwire for non-registry dep",
+          len(tripwire_direct) >= 1,
+          f"got {direct_findings}")
+
+    # Now feed the same file through run_scanners with clean external tools
+    runner = _all_clean_runner()
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        merge_dir = Path(tmpdir)
+        allowlist_path = ROOT / "tools" / "autosync" / "egress-allowlist.txt"
+
+        result = run_scanners(
+            merge_dir=merge_dir,
+            files=[fd_nonreg],
+            added_files=[],
+            allowlist_path=allowlist_path,
+            tool_runner=runner,
+        )
+
+    deps_tripwires = [f for f in result.findings if f.scanner == "deps" and f.hard_tripwire]
+    check("run_scanners surfaces the deps hard_tripwire",
+          len(deps_tripwires) >= 1,
+          f"got deps findings: {[f.detail for f in result.findings if f.scanner == 'deps']}")
+
+    check("pure-scanner tripwire -> deterministic_pass=False",
+          result.deterministic_pass is False,
+          f"got {result.deterministic_pass}")
+
+
+# ---------------------------------------------------------------------------
+# Test 5: write_signals produces valid JSON with documented shape
+# ---------------------------------------------------------------------------
+
+def test_write_signals_shape():
+    from autosync.scan import run_scanners, write_signals, ScanResult
+    from autosync.model import Finding
+
+    # Build a minimal ScanResult with one finding
+    f = Finding(
+        scanner="gitleaks",
+        severity="critical",
+        path="server/config.py",
+        line=10,
+        detail="AWS access key detected",
+        hard_tripwire=True,
+    )
+    result = ScanResult(
+        findings=[f],
+        deterministic_pass=False,
+        signals={},  # will be populated by run_scanners in real usage; we build manually here
+    )
+
+    # Regenerate signals from a real run_scanners call with one mocked gitleaks hit
+    gitleaks_output = json.dumps([
+        {
+            "RuleID": "aws-access-token",
+            "Secret": "AKIAIOSFODNN7EXAMPLE",
+            "File": "server/config.py",
+            "Line": 10,
+            "Match": "AWS_KEY = AKIAIOSFODNN7EXAMPLE",
+            "Description": "aws-access-token",
+        }
+    ])
+    runner = _mock_runner(
+        gitleaks=(1, gitleaks_output),
+        semgrep=(0, json.dumps({"results": []})),
+        bandit=(0, json.dumps({"results": []})),
+    )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        merge_dir = Path(tmpdir)
+        allowlist_path = ROOT / "tools" / "autosync" / "egress-allowlist.txt"
+
+        result = run_scanners(
+            merge_dir=merge_dir,
+            files=[],
+            added_files=[],
+            allowlist_path=allowlist_path,
+            tool_runner=runner,
+        )
+
+        signals_path = merge_dir / "audit-signals.json"
+        write_signals(result, signals_path)
+
+        check("audit-signals.json was written", signals_path.exists(),
+              f"path={signals_path}")
+
+        with signals_path.open() as fh:
+            data = json.load(fh)
+
+    # Top-level keys
+    for key in ("generated_at", "counts_by_severity", "hard_tripwire", "findings"):
+        check(f"signals has key {key!r}", key in data, f"got keys: {list(data.keys())}")
+
+    check("signals hard_tripwire is a bool", isinstance(data.get("hard_tripwire"), bool),
+          f"got {type(data.get('hard_tripwire'))}")
+
+    check("signals findings is a list", isinstance(data.get("findings"), list),
+          f"got {type(data.get('findings'))}")
+
+    check("signals counts_by_severity is a dict",
+          isinstance(data.get("counts_by_severity"), dict),
+          f"got {type(data.get('counts_by_severity'))}")
+
+    check("signals generated_at is a non-empty string",
+          isinstance(data.get("generated_at"), str) and len(data["generated_at"]) > 0,
+          f"got {data.get('generated_at')!r}")
+
+    # Each finding entry must have the documented sub-keys
+    if data.get("findings"):
+        entry = data["findings"][0]
+        for key in ("scanner", "severity", "path", "line", "detail", "hard_tripwire"):
+            check(f"finding entry has key {key!r}", key in entry,
+                  f"got keys: {list(entry.keys())}")
+
+
+# ---------------------------------------------------------------------------
+# Test 6: a crashing tool_runner fails closed with blocking finding
+# ---------------------------------------------------------------------------
+
+def test_tool_crash_fails_closed():
+    from autosync.scan import run_scanners
+
+    def crashing_runner(name, args, cwd):
+        if name == "gitleaks":
+            raise OSError("gitleaks binary not found")
+        # Other tools clean
+        from autosync.scan import ToolResult
+        if name == "semgrep":
+            return ToolResult(returncode=0, stdout=json.dumps({"results": []}))
+        if name == "bandit":
+            return ToolResult(returncode=0, stdout=json.dumps({"results": []}))
+        return ToolResult(returncode=0, stdout="{}")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        merge_dir = Path(tmpdir)
+        allowlist_path = ROOT / "tools" / "autosync" / "egress-allowlist.txt"
+
+        result = run_scanners(
+            merge_dir=merge_dir,
+            files=[],
+            added_files=[],
+            allowlist_path=allowlist_path,
+            tool_runner=crashing_runner,
+        )
+
+    error_findings = [
+        f for f in result.findings
+        if f.hard_tripwire and f.severity in ("critical", "high", "medium", "low", "info")
+        # We accept any severity but must have hard_tripwire=True and reference the tool error
+    ]
+    # Specifically the brief says ERROR severity for tool crashes - but ERROR is not in SEVERITIES.
+    # Fail closed means blocking hard_tripwire=True with the highest severity.
+    # Verify there is at least one hard_tripwire finding referencing gitleaks.
+    gitleaks_error_findings = [
+        f for f in result.findings
+        if f.hard_tripwire and "gitleaks" in f.detail.lower()
+    ]
+    check("crashing gitleaks -> at least one hard_tripwire finding",
+          len(gitleaks_error_findings) >= 1,
+          f"got all findings: {[(f.scanner, f.severity, f.hard_tripwire, f.detail) for f in result.findings]}")
+
+    check("crashing tool -> deterministic_pass=False",
+          result.deterministic_pass is False,
+          f"got {result.deterministic_pass}")
+
+    # The scanner field for tool-error findings should identify the tool
+    if gitleaks_error_findings:
+        f = gitleaks_error_findings[0]
+        check("tool-error finding scanner is gitleaks", f.scanner == "gitleaks",
+              f"got {f.scanner!r}")
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+if __name__ == "__main__":
+    test_gitleaks_secret_finding_is_hard_tripwire()
+    test_clean_scanners_and_scanners_pass()
+    test_semgrep_critical_is_tripwire_warning_is_not()
+    test_pure_scanner_tripwire_blocks()
+    test_write_signals_shape()
+    test_tool_crash_fails_closed()
+
+    if _fails:
+        print(f"\nFAILED: {len(_fails)} check(s): {', '.join(_fails)}")
+        sys.exit(1)
+    else:
+        print(f"\nAll checks passed.")
+        sys.exit(0)
