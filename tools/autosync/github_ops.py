@@ -19,7 +19,6 @@ from __future__ import annotations
 import json
 import os
 import subprocess
-import tempfile
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -52,6 +51,9 @@ class MergeOutcome:
     merge_dir: Path
     """Temporary directory holding the merged file tree (data only, never executed)."""
 
+    sync_head_sha: str = ""
+    """SHA of the sync branch HEAD after committing the merge (empty when conflicted or no changes)."""
+
 
 # ---------------------------------------------------------------------------
 # Protocol / abstract base class
@@ -74,16 +76,21 @@ class GitHubOps(ABC):
         """
 
     @abstractmethod
-    def create_branch_from_merge(self, upstream: str, branch: str) -> MergeOutcome:
+    def create_branch_from_merge(self, upstream: str, branch: str, *, skip_push: bool = False) -> MergeOutcome:
         """Create a new branch by merging *upstream* into the base branch.
 
         Parameters
         ----------
         upstream:
-            Name of the upstream remote to fetch (e.g. ``"upstream"``).
+            Name of the upstream remote or a URL to fetch
+            (e.g. ``"upstream"`` or ``"https://git.example.com/repo.git"``).
         branch:
             Name for the new branch to create (e.g.
             ``"sync/upstream-YYYY-MM-DD"``).
+        skip_push:
+            When True the branch is committed locally but NOT pushed to the
+            remote. Used by the dry-run wrapper so the full merge+audit
+            pipeline runs without touching the remote.
 
         Returns
         -------
@@ -213,29 +220,31 @@ class GhCli(GitHubOps):
             # Fail open: if we cannot check, allow proceeding (might create duplicate)
             return False
 
-    def create_branch_from_merge(self, upstream: str, branch: str) -> MergeOutcome:
-        """Fetch upstream, test-merge into base, capture diff and file tree."""
+    def create_branch_from_merge(self, upstream: str, branch: str, *, skip_push: bool = False) -> MergeOutcome:
+        """Fetch upstream, test-merge into base, commit, capture diff and file tree."""
         # merge_dir points to the repo root (CWD) where git operates.
         # Files are read as data only - never imported or executed.
         merge_dir = Path.cwd()
 
-        # Keep a temp dir for intermediate artefacts if needed in future.
-        tempfile.mkdtemp(prefix="javis-autosync-")
-
         try:
-            # Fetch the upstream remote
-            self._run(["git", "fetch", upstream])
-
-            # Find the upstream default branch HEAD
-            upstream_ref = f"{upstream}/HEAD"
-            try:
-                proc = self._run(["git", "rev-parse", upstream_ref])
+            # Fetch the upstream remote and resolve the upstream SHA.
+            # When upstream is a URL (https://, http://, git://) use FETCH_HEAD;
+            # when it is a named remote, resolve via the remote tracking ref.
+            if upstream.startswith(("https://", "http://", "git://")):
+                self._run(["git", "fetch", upstream])
+                proc = self._run(["git", "rev-parse", "FETCH_HEAD"])
                 upstream_sha = proc.stdout.strip()
-            except subprocess.CalledProcessError:
-                # Try fetching all remote branches
-                self._run(["git", "fetch", "--all"])
-                proc = self._run(["git", "rev-parse", upstream_ref])
-                upstream_sha = proc.stdout.strip()
+            else:
+                self._run(["git", "fetch", upstream])
+                upstream_ref = f"{upstream}/HEAD"
+                try:
+                    proc = self._run(["git", "rev-parse", upstream_ref])
+                    upstream_sha = proc.stdout.strip()
+                except subprocess.CalledProcessError:
+                    # Try fetching all remote branches
+                    self._run(["git", "fetch", "--all"])
+                    proc = self._run(["git", "rev-parse", upstream_ref])
+                    upstream_sha = proc.stdout.strip()
 
             # Check whether upstream has any new commits
             proc = self._run(
@@ -270,7 +279,7 @@ class GhCli(GitHubOps):
             # Create and switch to the new branch
             self._run(["git", "checkout", "-b", branch, self.base_branch])
 
-            # Attempt the test-merge
+            # Attempt the merge (staged but not yet committed)
             merge_proc = self._run(
                 ["git", "merge", "--no-commit", "--no-ff", upstream_sha],
                 check=False,
@@ -293,6 +302,7 @@ class GhCli(GitHubOps):
                 )
 
             # Collect added files (first 4 KB of each for blob scanner)
+            # Read while merge is staged so the files are present in the tree.
             added_files: list[tuple[str, bytes]] = []
             for path in changed_paths:
                 full_path = merge_dir / path
@@ -302,16 +312,23 @@ class GhCli(GitHubOps):
                     except OSError:
                         pass
 
-            # Push the branch for PR creation later
-            try:
-                self._run(["git", "push", "-u", "origin", branch])
-            except subprocess.CalledProcessError:
-                pass  # Will fail if branch already exists; PR creation will handle
+            # Commit the merge so the branch contains the upstream content.
+            # External scanners run against this committed tree.
+            self._run(["git", "commit", "--no-edit", "-m", f"chore: merge upstream into {branch}"])
 
-            # Abort the pending merge (the actual merge happens via PR)
-            self._run(["git", "merge", "--abort"], check=False)
-            self._run(["git", "checkout", self.base_branch], check=False)
+            # Capture the sync branch HEAD SHA for check-run annotation.
+            proc = self._run(["git", "rev-parse", "HEAD"])
+            sync_head_sha = proc.stdout.strip()
 
+            # Push the branch for PR creation later (unless caller skips it).
+            if not skip_push:
+                try:
+                    self._run(["git", "push", "-u", "origin", branch])
+                except subprocess.CalledProcessError:
+                    pass  # Will fail if branch already exists; PR creation will handle
+
+            # Leave the working tree on the sync branch with committed merge content.
+            # Callers (run_scanners) now scan the actual upstream changes.
             return MergeOutcome(
                 conflicted=False,
                 has_changes=True,
@@ -319,9 +336,10 @@ class GhCli(GitHubOps):
                 added_files=added_files,
                 diff_text=diff_text,
                 merge_dir=merge_dir,
+                sync_head_sha=sync_head_sha,
             )
 
-        except subprocess.CalledProcessError as exc:
+        except subprocess.CalledProcessError:
             # Unexpected git failure: treat as conflict requiring human review
             return MergeOutcome(
                 conflicted=True,

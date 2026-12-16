@@ -250,7 +250,10 @@ def run(ops: GitHubOps, cfg: Config) -> Action:
     )
 
     # Step 8: execute the action.
-    _execute(ops, cfg, action, scan_result, adj_result, branch)
+    # Use the sync branch HEAD SHA for the check-run annotation so that
+    # branch protection can detect it on the sync branch, not on main.
+    sha = outcome.sync_head_sha or cfg.head_sha
+    _execute(ops, cfg, action, scan_result, adj_result, branch, sha)
 
     return action
 
@@ -262,12 +265,11 @@ def _execute(
     scan_result: ScanResult,
     adj_result: AdjudicationResult,
     branch: str,
+    sha: str,
 ) -> None:
     """Execute the action by calling the appropriate ops methods."""
     if action.kind == "NOOP":
         return
-
-    sha = cfg.head_sha
 
     if action.kind == "ISSUE":
         body = _issue_body(action, scan_result, adj_result)
@@ -301,6 +303,43 @@ def _execute(
         )
         ops.enable_automerge(pr_number)
         return
+
+
+# ---------------------------------------------------------------------------
+# Dry-run wrapper
+# ---------------------------------------------------------------------------
+
+class _DryRunOps(GitHubOps):
+    """Wraps a real GitHubOps and replaces all mutating calls with no-ops.
+
+    The merge+commit pipeline still runs (via skip_push=True) so that
+    external scanners audit the actual upstream content, but nothing is
+    pushed, no issues/PRs are opened, and no check statuses are posted.
+    """
+
+    def __init__(self, inner: GhCli) -> None:
+        self._inner = inner
+
+    def find_open_sync(self) -> bool:
+        return self._inner.find_open_sync()
+
+    def create_branch_from_merge(self, upstream: str, branch: str, *, skip_push: bool = False) -> "MergeOutcome":
+        # Always skip push in dry-run mode regardless of the caller's skip_push value.
+        return self._inner.create_branch_from_merge(upstream, branch, skip_push=True)
+
+    def open_issue(self, title: str, body: str, labels: list, assignee: str) -> str:
+        print(f"[dry-run] Would open issue: {title!r}")
+        return "dry-run"
+
+    def open_pr(self, title: str, body: str, labels: list, assignee: str) -> int:
+        print(f"[dry-run] Would open PR: {title!r}")
+        return 0
+
+    def post_check_status(self, sha: str, name: str, conclusion: str, summary: str) -> None:
+        print(f"[dry-run] Would post check: {name}={conclusion}")
+
+    def enable_automerge(self, pr_number: int) -> None:
+        print(f"[dry-run] Would enable automerge on PR #{pr_number}")
 
 
 # ---------------------------------------------------------------------------
@@ -338,7 +377,7 @@ def main() -> None:
                                str(repo_root / "SECURITY-AUDIT.md"))),
         upstream_remote=os.environ.get("UPSTREAM_REMOTE", "upstream"),
         claude_bin=os.environ.get("CLAUDE_BIN", "claude"),
-        model=os.environ.get("CLAUDE_MODEL", ""),
+        model=os.environ.get("REVIEW_MODEL", os.environ.get("CLAUDE_MODEL", "")),
         budget_bytes=int(os.environ.get("BUDGET_BYTES", "60000")),
         max_chunks=int(os.environ.get("MAX_CHUNKS", "10")),
         assignee=os.environ.get("GITHUB_ACTOR", ""),
@@ -346,13 +385,10 @@ def main() -> None:
     )
 
     if args.dry_run:
-        print("[dry-run] Upstream-sync gate would run with:")
-        print(f"  upstream_remote = {cfg.upstream_remote}")
-        print(f"  threat_model    = {cfg.threat_model_path}")
-        print(f"  allowlist       = {cfg.allowlist_path}")
-        print(f"  head_sha        = {cfg.head_sha!r}")
-        print(f"  assignee        = {cfg.assignee!r}")
-        print("[dry-run] No changes made.")
+        real_ops = GhCli()
+        ops = _DryRunOps(real_ops)
+        action = run(ops, cfg)
+        print(f"[dry-run] Sync gate result: {action.kind} - {action.reason}")
         sys.exit(0)
 
     ops = GhCli()

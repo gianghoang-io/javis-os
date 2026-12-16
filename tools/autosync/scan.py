@@ -19,6 +19,7 @@ EXTERNAL_TOOLS  - pinned version strings for each external scanner.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -43,6 +44,10 @@ EXTERNAL_TOOLS: dict[str, str] = {
     "bandit": "1.7.10",
     "osv-scanner": "1.9.1",
 }
+
+# Timeout in seconds for each external scanner tool subprocess.
+# Override with the SCAN_TOOL_TIMEOUT environment variable.
+_TOOL_TIMEOUT = int(os.environ.get("SCAN_TOOL_TIMEOUT", "300"))
 
 # Exit codes that mean "ran successfully, here are the findings" for each
 # external tool. Any *other* non-zero exit code is treated as a tool error
@@ -119,7 +124,7 @@ def run_tool(name: str, args: list[str], cwd: Path) -> ToolResult:
         args,
         cwd=str(cwd),
         stdout=subprocess.PIPE,
-        timeout=120,
+        timeout=_TOOL_TIMEOUT,
     )
     stdout = proc.stdout.decode("utf-8", errors="replace")
     return ToolResult(returncode=proc.returncode, stdout=stdout)
