@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the Javis Docker image from a clean export of the current commit, check it, and publish it to
-# git.javisos.com as <VERSION> and latest.
+# ghcr.io/gianghoang-io/javis-os as <VERSION> and latest.
 #
 #   tools/image/build.sh                  build, check, publish
 #   NO_PUBLISH=1 tools/image/build.sh     build and check only
@@ -13,7 +13,7 @@
 set -euo pipefail
 
 ROOT=$(git rev-parse --show-toplevel)
-IMAGE=${JAVIS_IMAGE:-git.javisos.com/javis-os}
+IMAGE=${JAVIS_IMAGE:-ghcr.io/gianghoang-io/javis-os}
 VERSION=$(tr -d ' \n\r' < "$ROOT/VERSION")
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT

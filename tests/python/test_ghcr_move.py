@@ -57,12 +57,12 @@ def version(mode, source):
 
 j = version("docker", "ghcr.io/blogminhquy/javis-os")
 check("pulling the ghcr.io copy: /version says to move, from and to",
-      j.get("image_move") == {"from": "ghcr.io/blogminhquy/javis-os", "to": "git.javisos.com/javis-os"}, j)
+      j.get("image_move") == {"from": "ghcr.io/blogminhquy/javis-os", "to": "ghcr.io/gianghoang-io/javis-os"}, j)
 check("the version card still gets everything else", "current" in j and j.get("mode") == "docker", j)
-check("the official image: nothing to move", "image_move" not in version("docker", "git.javisos.com/javis-os"))
+check("the official image: nothing to move", "image_move" not in version("docker", "ghcr.io/gianghoang-io/javis-os"))
 check("a self-built image: not this notice (it has its own)", "image_move" not in version("docker", None))
 check("outside Docker: never", "image_move" not in version("native", "ghcr.io/blogminhquy/javis-os"))
-check("the official name is the one the update check asks", deploy_info.OFFICIAL_IMAGE == "git.javisos.com/javis-os")
+check("the official name is the one the update check asks", deploy_info.OFFICIAL_IMAGE == "ghcr.io/gianghoang-io/javis-os")
 check("the server reads the old name from the image instead of naming it (test_image_tools keeps server/ free of it)",
       "ghcr.io/blogminhquy" not in (ROOT / "server/deploy_info.py").read_text(encoding="utf-8"))
 
