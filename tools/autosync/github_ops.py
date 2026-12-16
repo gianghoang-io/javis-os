@@ -167,11 +167,25 @@ class GhCli(GitHubOps):
     # Helpers
     # ------------------------------------------------------------------
 
-    def _run(self, args: list[str], *, cwd: Optional[str] = None, check: bool = True) -> subprocess.CompletedProcess:
-        """Run a command and return the CompletedProcess; raises on non-zero by default."""
+    def _run(
+        self,
+        args: list[str],
+        *,
+        cwd: Optional[str] = None,
+        check: bool = True,
+        input: Optional[str] = None,
+    ) -> subprocess.CompletedProcess:
+        """Run a command and return the CompletedProcess; raises on non-zero by default.
+
+        Parameters
+        ----------
+        input:
+            Optional string to pass to the subprocess via stdin.
+        """
         return subprocess.run(
             args,
             cwd=cwd,
+            input=input,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -201,8 +215,12 @@ class GhCli(GitHubOps):
 
     def create_branch_from_merge(self, upstream: str, branch: str) -> MergeOutcome:
         """Fetch upstream, test-merge into base, capture diff and file tree."""
-        tmpdir = tempfile.mkdtemp(prefix="javis-autosync-")
-        merge_dir = Path(tmpdir)
+        # merge_dir points to the repo root (CWD) where git operates.
+        # Files are read as data only - never imported or executed.
+        merge_dir = Path.cwd()
+
+        # Keep a temp dir for intermediate artefacts if needed in future.
+        tempfile.mkdtemp(prefix="javis-autosync-")
 
         try:
             # Fetch the upstream remote
@@ -377,12 +395,15 @@ class GhCli(GitHubOps):
             },
         })
         try:
-            self._run([
-                "gh", "api",
-                "--method", "POST",
-                f"repos/{self.repo}/check-runs",
-                "--input", "-",
-            ])
+            self._run(
+                [
+                    "gh", "api",
+                    "--method", "POST",
+                    f"repos/{self.repo}/check-runs",
+                    "--input", "-",
+                ],
+                input=payload,
+            )
         except (subprocess.CalledProcessError, OSError):
             # Best effort: do not let a check-status failure block the PR
             pass
