@@ -54,12 +54,12 @@ class AdjudicationResult:
 # Prompt construction
 # ---------------------------------------------------------------------------
 
-def build_prompt(chunk_diff_text: str, signals: dict, threat_model: str) -> str:
+def build_prompt(chunk_diff: str, signals: dict, threat_model: str) -> str:
     """Build the prompt sent to Claude for a single diff chunk.
 
     Parameters
     ----------
-    chunk_diff_text:
+    chunk_diff:
         The raw unified diff fragment to review.
     signals:
         The audit-signals dict (output of the scanner stage), included as
@@ -72,7 +72,7 @@ def build_prompt(chunk_diff_text: str, signals: dict, threat_model: str) -> str:
         "=== AUDIT SIGNALS ===",
         json.dumps(signals, indent=2) if signals else "(none)",
         "=== DIFF CHUNK ===",
-        chunk_diff_text.strip() or "(empty diff)",
+        chunk_diff.strip() or "(empty diff)",
     ]
     return "\n\n".join(sections) + "\n"
 
@@ -127,7 +127,8 @@ def run_claude(prompt: str, claude_bin: str, model: str, timeout: int) -> str:
     Mirrors the invocation in :func:`tools.review_pr.run_reviewer`:
     - ``claude -p --output-format json``
     - Prompt piped via stdin.
-    - stdout captured (the JSON envelope), stderr flows to the terminal.
+    - stdout and stderr captured (matches review_pr.py); check proc.stderr on
+      non-zero exit if needed.
 
     Raises
     ------
@@ -145,8 +146,8 @@ def run_claude(prompt: str, claude_bin: str, model: str, timeout: int) -> str:
     if model:
         cmd += ["--model", model]
 
-    # Note: stderr is NOT captured (flows to terminal for visibility), matching
-    # the review_pr.py pattern.  OSError and TimeoutExpired propagate to caller.
+    # stdout and stderr both captured via capture_output=True (matches review_pr.py).
+    # OSError and TimeoutExpired propagate to caller.
     proc = subprocess.run(
         cmd,
         input=prompt,
