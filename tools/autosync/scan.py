@@ -515,6 +515,20 @@ def _build_signals(findings: list[Finding]) -> dict:
     }
 
 
+def _rel_path(path: str, base: Path) -> str:
+    """Return *path* relative to *base*; return *path* as-is if not under *base*.
+
+    External tools are run with cwd equal to merge_dir (an absolute path), so
+    they report absolute paths in their output.  changed_paths holds repo-
+    relative names from ``git diff --name-only``.  This helper normalises the
+    absolute path so the two sets can be compared.
+    """
+    try:
+        return str(Path(path).relative_to(base))
+    except ValueError:
+        return path
+
+
 # ---------------------------------------------------------------------------
 # Main entry points
 # ---------------------------------------------------------------------------
@@ -586,10 +600,14 @@ def run_scanners(
         )
         # Scope to changed paths: skip findings in files that upstream did not
         # touch so pre-existing fork issues do not block every sync.
+        # External tools are run with cwd=merge_dir (an absolute path), so they
+        # report absolute paths (e.g. /home/runner/work/.../server/x.py).
+        # changed_paths holds repo-relative names from `git diff --name-only`
+        # (e.g. server/x.py).  Normalise before comparing.
         if changed_paths is not None:
             tool_findings = [
                 f for f in tool_findings
-                if not f.path or f.path in changed_paths
+                if not f.path or _rel_path(f.path, merge_dir) in changed_paths
             ]
         all_findings.extend(tool_findings)
 

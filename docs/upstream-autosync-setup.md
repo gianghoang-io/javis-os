@@ -24,6 +24,8 @@ The sync workflow (`.github/workflows/sync-upstream.yml`) automatically fetches 
    - **Permissions:**
      - `Contents` - Read and write
      - `Pull requests` - Read and write
+     - `Issues` - Read and write (required to open and find blocked-sync issues)
+     - `Commit statuses` - Read and write (required to post the check status on the sync PR)
 4. Copy the token (you will not see it again)
 
 #### Store the PAT in repository secrets

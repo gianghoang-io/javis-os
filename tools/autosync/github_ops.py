@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -378,8 +379,13 @@ class GhCli(GitHubOps):
             proc = self._run(args)
             # gh outputs the issue URL on stdout
             return proc.stdout.strip()
-        except (subprocess.CalledProcessError, OSError):
-            # Best effort: a failed issue post must not crash the whole gate run
+        except (subprocess.CalledProcessError, OSError) as exc:
+            # Best effort: a failed issue post must not crash the whole gate run,
+            # but log it loudly so the owner sees it in the Actions log.
+            print(
+                f"open_issue: failed to create issue (check SYNC_PAT has Issues:write): {exc}",
+                file=sys.stderr,
+            )
             return ""
 
     def open_pr(self, title: str, body: str, labels: list[str], assignee: str) -> int:

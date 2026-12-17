@@ -420,36 +420,55 @@ def test_tool_crash_fails_closed():
 def test_changed_paths_filters_external_findings():
     """Findings in unchanged files must not block a sync.
     Only findings whose path is in changed_paths (or tool errors with empty path)
-    should survive when changed_paths is supplied."""
-    from autosync.scan import run_scanners, ToolResult
+    should survive when changed_paths is supplied.
 
-    # gitleaks finds a secret in an UNCHANGED file (not in changed_paths)
-    unchanged_hit = json.dumps([{
-        "RuleID": "generic-api-key",
-        "Secret": "FAKE_SECRET_FOR_TEST_FIXTURE",
-        "File": "server/existing_code.py",
-        "Line": 5,
-    }])
-    # and a secret in a CHANGED file (in changed_paths)
-    changed_hit = json.dumps([{
-        "RuleID": "generic-api-key",
-        "Secret": "FAKE_SECRET_FOR_TEST_FIXTURE",
-        "File": "new_upstream_file.py",
-        "Line": 5,
-    }])
+    Real scanners (gitleaks, semgrep, bandit) report ABSOLUTE paths because they
+    are run with cwd=merge_dir (an absolute path).  changed_paths holds repo-
+    relative names from `git diff --name-only`.  The filter must normalise the
+    absolute path before comparing - this test verifies that.
+    """
+    from autosync.scan import run_scanners, ToolResult, _rel_path
 
-    call_count = [0]
-
-    def selective_runner(name, args, cwd):
-        call_count[0] += 1
-        if name == "gitleaks":
-            if call_count[0] == 1:
-                return ToolResult(returncode=1, stdout=unchanged_hit)
-            return ToolResult(returncode=1, stdout=changed_hit)
-        return ToolResult(returncode=0, stdout="{}")
+    # Verify the _rel_path helper directly
+    base = Path("/home/runner/work/javis-os/javis-os")
+    check("_rel_path strips absolute prefix matching base",
+          _rel_path("/home/runner/work/javis-os/javis-os/server/x.py", base) == "server/x.py",
+          _rel_path("/home/runner/work/javis-os/javis-os/server/x.py", base))
+    check("_rel_path returns as-is when path is not under base",
+          _rel_path("relative/path.py", base) == "relative/path.py",
+          _rel_path("relative/path.py", base))
+    check("_rel_path returns as-is for already-relative paths",
+          _rel_path("server/x.py", base) == "server/x.py",
+          _rel_path("server/x.py", base))
 
     with tempfile.TemporaryDirectory() as tmpdir:
         merge_dir = Path(tmpdir)
+        abs_prefix = str(merge_dir)
+
+        # Scanners report absolute paths: /tmp/.../server/existing_code.py
+        unchanged_hit = json.dumps([{
+            "RuleID": "generic-api-key",
+            "Secret": "FAKE_SECRET_FOR_TEST_FIXTURE",
+            "File": f"{abs_prefix}/server/existing_code.py",
+            "Line": 5,
+        }])
+        changed_hit = json.dumps([{
+            "RuleID": "generic-api-key",
+            "Secret": "FAKE_SECRET_FOR_TEST_FIXTURE",
+            "File": f"{abs_prefix}/new_upstream_file.py",
+            "Line": 5,
+        }])
+
+        call_count = [0]
+
+        def selective_runner(name, args, cwd):
+            call_count[0] += 1
+            if name == "gitleaks":
+                if call_count[0] == 1:
+                    return ToolResult(returncode=1, stdout=unchanged_hit)
+                return ToolResult(returncode=1, stdout=changed_hit)
+            return ToolResult(returncode=0, stdout="{}")
+
         allowlist_path = ROOT / "tools" / "autosync" / "egress-allowlist.txt"
 
         # Run with changed_paths = only the NEW file (not the unchanged file)
@@ -462,18 +481,25 @@ def test_changed_paths_filters_external_findings():
             changed_paths=frozenset({"new_upstream_file.py"}),
         )
 
-    # The unchanged file finding should be filtered out
+    # The unchanged file finding should be filtered out even though its path is absolute
     unchanged_findings = [
         f for f in result_filtered.findings
-        if f.path == "server/existing_code.py"
+        if "existing_code.py" in (f.path or "")
     ]
-    check("finding in unchanged file is filtered out when changed_paths provided",
+    check("absolute-path finding in unchanged file is filtered out when changed_paths provided",
           len(unchanged_findings) == 0,
           f"got {[f.path for f in result_filtered.findings]}")
 
-    # changed_paths=None means no filter: tool-error findings always pass through
+    # changed_paths=None means no filter: all findings pass through
     with tempfile.TemporaryDirectory() as tmpdir2:
         merge_dir2 = Path(tmpdir2)
+        abs_prefix2 = str(merge_dir2)
+        unchanged_hit2 = json.dumps([{
+            "RuleID": "generic-api-key",
+            "Secret": "FAKE_SECRET_FOR_TEST_FIXTURE",
+            "File": f"{abs_prefix2}/server/existing_code.py",
+            "Line": 5,
+        }])
         result_unfiltered = run_scanners(
             merge_dir=merge_dir2,
             files=[],
@@ -481,14 +507,14 @@ def test_changed_paths_filters_external_findings():
             allowlist_path=allowlist_path,
             tool_runner=lambda n, a, c: ToolResult(
                 returncode=1 if n == "gitleaks" else 0,
-                stdout=unchanged_hit if n == "gitleaks" else "{}",
+                stdout=unchanged_hit2 if n == "gitleaks" else "{}",
             ),
             changed_paths=None,
         )
 
     unchanged_unfiltered = [
         f for f in result_unfiltered.findings
-        if f.path == "server/existing_code.py"
+        if "existing_code.py" in (f.path or "")
     ]
     check("finding in any file passes through when changed_paths=None",
           len(unchanged_unfiltered) >= 1,
