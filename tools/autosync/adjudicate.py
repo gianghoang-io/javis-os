@@ -23,6 +23,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -164,17 +165,20 @@ def run_claude(prompt: str, claude_bin: str, model: str, timeout: int) -> str:
     if model:
         cmd += ["--model", model]
 
-    # stdout and stderr both captured via capture_output=True (matches review_pr.py).
-    # OSError and TimeoutExpired propagate to caller.
-    proc = subprocess.run(
-        cmd,
-        input=prompt,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-    )
+    # Run in an isolated tempdir so the claude process cannot reach the repo
+    # root where actions/checkout stores SYNC_PAT in .git/config (http.extraheader).
+    # All diff content is in stdin; no file access to the repo is needed.
+    with tempfile.TemporaryDirectory() as _tmpdir:
+        proc = subprocess.run(
+            cmd,
+            input=prompt,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            cwd=_tmpdir,
+        )
     return proc.stdout
 
 

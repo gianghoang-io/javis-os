@@ -504,6 +504,7 @@ def run_scanners(
     *,
     tool_runner: Callable[[str, list[str], Path], ToolResult] = run_tool,
     gitleaks_config_dir: Path | None = None,
+    changed_paths: frozenset[str] | None = None,
 ) -> ScanResult:
     """Run all pure and external scanners and return aggregated results.
 
@@ -528,6 +529,12 @@ def run_scanners(
         Directory that contains the gate-owned ``.gitleaks.toml`` config.
         Defaults to the directory of this file (the ``tools/autosync/`` folder),
         which keeps upstream from supplying a permissive config in the repo root.
+    changed_paths:
+        When provided, external-tool findings are filtered to only those whose
+        path appears in this set. Tool-error findings (empty path) always pass
+        through. This prevents pre-existing issues in the fork from blocking
+        every sync - only findings in files the upstream diff actually changed
+        are treated as hard tripwires.
 
     Returns
     -------
@@ -554,6 +561,13 @@ def run_scanners(
             tool_name, args_template, parser_fn, merge_dir, tool_runner,
             gitleaks_config=gitleaks_config,
         )
+        # Scope to changed paths: skip findings in files that upstream did not
+        # touch so pre-existing fork issues do not block every sync.
+        if changed_paths is not None:
+            tool_findings = [
+                f for f in tool_findings
+                if not f.path or f.path in changed_paths
+            ]
         all_findings.extend(tool_findings)
 
     deterministic_pass = not any(f.hard_tripwire for f in all_findings)

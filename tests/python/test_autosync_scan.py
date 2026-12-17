@@ -79,10 +79,10 @@ def test_gitleaks_secret_finding_is_hard_tripwire():
     gitleaks_output = json.dumps([
         {
             "RuleID": "generic-api-key",
-            "Secret": "AKIAIOSFODNN7EXAMPLE",
+            "Secret": "FAKE_SECRET_FOR_TEST_FIXTURE",
             "File": "config/settings.py",
             "Line": 42,
-            "Match": "API_KEY = AKIAIOSFODNN7EXAMPLE",
+            "Match": "API_KEY = FAKE_SECRET_FOR_TEST_FIXTURE",
             "Description": "generic-api-key",
         }
     ])
@@ -296,10 +296,10 @@ def test_write_signals_shape():
     gitleaks_output = json.dumps([
         {
             "RuleID": "aws-access-token",
-            "Secret": "AKIAIOSFODNN7EXAMPLE",
+            "Secret": "FAKE_SECRET_FOR_TEST_FIXTURE",
             "File": "server/config.py",
             "Line": 10,
-            "Match": "AWS_KEY = AKIAIOSFODNN7EXAMPLE",
+            "Match": "AWS_KEY = FAKE_SECRET_FOR_TEST_FIXTURE",
             "Description": "aws-access-token",
         }
     ])
@@ -414,7 +414,89 @@ def test_tool_crash_fails_closed():
 
 
 # ---------------------------------------------------------------------------
-# Test 7: gitleaks is called with --config pointing to gate-owned config
+# Test 7: changed_paths filters external findings to upstream-changed files
+# ---------------------------------------------------------------------------
+
+def test_changed_paths_filters_external_findings():
+    """Findings in unchanged files must not block a sync.
+    Only findings whose path is in changed_paths (or tool errors with empty path)
+    should survive when changed_paths is supplied."""
+    from autosync.scan import run_scanners, ToolResult
+
+    # gitleaks finds a secret in an UNCHANGED file (not in changed_paths)
+    unchanged_hit = json.dumps([{
+        "RuleID": "generic-api-key",
+        "Secret": "FAKE_SECRET_FOR_TEST_FIXTURE",
+        "File": "server/existing_code.py",
+        "Line": 5,
+    }])
+    # and a secret in a CHANGED file (in changed_paths)
+    changed_hit = json.dumps([{
+        "RuleID": "generic-api-key",
+        "Secret": "FAKE_SECRET_FOR_TEST_FIXTURE",
+        "File": "new_upstream_file.py",
+        "Line": 5,
+    }])
+
+    call_count = [0]
+
+    def selective_runner(name, args, cwd):
+        call_count[0] += 1
+        if name == "gitleaks":
+            if call_count[0] == 1:
+                return ToolResult(returncode=1, stdout=unchanged_hit)
+            return ToolResult(returncode=1, stdout=changed_hit)
+        return ToolResult(returncode=0, stdout="{}")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        merge_dir = Path(tmpdir)
+        allowlist_path = ROOT / "tools" / "autosync" / "egress-allowlist.txt"
+
+        # Run with changed_paths = only the NEW file (not the unchanged file)
+        result_filtered = run_scanners(
+            merge_dir=merge_dir,
+            files=[],
+            added_files=[],
+            allowlist_path=allowlist_path,
+            tool_runner=selective_runner,
+            changed_paths=frozenset({"new_upstream_file.py"}),
+        )
+
+    # The unchanged file finding should be filtered out
+    unchanged_findings = [
+        f for f in result_filtered.findings
+        if f.path == "server/existing_code.py"
+    ]
+    check("finding in unchanged file is filtered out when changed_paths provided",
+          len(unchanged_findings) == 0,
+          f"got {[f.path for f in result_filtered.findings]}")
+
+    # changed_paths=None means no filter: tool-error findings always pass through
+    with tempfile.TemporaryDirectory() as tmpdir2:
+        merge_dir2 = Path(tmpdir2)
+        result_unfiltered = run_scanners(
+            merge_dir=merge_dir2,
+            files=[],
+            added_files=[],
+            allowlist_path=allowlist_path,
+            tool_runner=lambda n, a, c: ToolResult(
+                returncode=1 if n == "gitleaks" else 0,
+                stdout=unchanged_hit if n == "gitleaks" else "{}",
+            ),
+            changed_paths=None,
+        )
+
+    unchanged_unfiltered = [
+        f for f in result_unfiltered.findings
+        if f.path == "server/existing_code.py"
+    ]
+    check("finding in any file passes through when changed_paths=None",
+          len(unchanged_unfiltered) >= 1,
+          f"got {[f.path for f in result_unfiltered.findings]}")
+
+
+# ---------------------------------------------------------------------------
+# Test 8: gitleaks is called with --config pointing to gate-owned config
 # ---------------------------------------------------------------------------
 
 def test_gitleaks_uses_gate_owned_config():
@@ -474,6 +556,7 @@ if __name__ == "__main__":
     test_pure_scanner_tripwire_blocks()
     test_write_signals_shape()
     test_tool_crash_fails_closed()
+    test_changed_paths_filters_external_findings()
     test_gitleaks_uses_gate_owned_config()
 
     if _fails:

@@ -225,6 +225,7 @@ def run(ops: GitHubOps, cfg: Config) -> Action:
         files,
         outcome.added_files,
         cfg.allowlist_path,
+        changed_paths=frozenset(outcome.changed_paths),
     )
 
     # Step 6: AI adjudication over the diff text.

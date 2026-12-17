@@ -306,6 +306,9 @@ def test_run_claude_command_has_security_flags():
     check("run_claude restricts tools to Read,Grep,Glob",
           '"Read,Grep,Glob"' in src or "'Read,Grep,Glob'" in src,
           "--tools Read,Grep,Glob missing")
+    check("run_claude runs in an isolated tempdir (not repo root with .git/config)",
+          "TemporaryDirectory" in src or "tmpdir" in src or "mkdtemp" in src,
+          "cwd isolation missing - SYNC_PAT in .git/config would be reachable")
 
 
 # ---------------------------------------------------------------------------
