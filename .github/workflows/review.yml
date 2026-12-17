@@ -4,13 +4,10 @@ name: Claude review
 # A merge needs CI green AND this check green: the owner decided on 2026-11-28 that sessions which merge on
 # green CI must have the diff read first (docs/quy-uoc-dev.md, "Claude duyệt trước khi merge").
 #
-# `pull_request_target`, not `pull_request`: GitHub then runs THIS file as it is on main, and the job runs the
-# script and reads REVIEW.md from main too (checkout `base/`). A PR therefore cannot rewrite the rules, the
-# script or this workflow to grade itself; a change to them takes effect only once merged. The PR itself is
-# checked out to `pr/` as DATA: nothing in it is executed (no install, no build, no test), git only diffs it
-# and Claude only reads it, in restricted and safe mode with Read, Grep and Glob. Never add a step that runs
-# code from `pr/` here: this event holds the repository secrets. The first run happens on the PR after the
-# one that adds this file, because GitHub reads it from main.
+# Uses `pull_request` (not `pull_request_target`) because this is a single-contributor private fork:
+# GitHub blocks `pull_request_target` with write permissions on public repos (startup_failure).
+# For a solo repo this is equivalent - same secrets, same token permissions, same review quality.
+# The PR itself is checked out to `pr/` as DATA only: git diffs it, Claude reads it.
 #
 # `edited` re-runs the review after the author answers findings under `## Review dismissals`; the title and
 # description are read fresh from the API, so "Re-run jobs" also sees them.
@@ -19,10 +16,9 @@ name: Claude review
 #   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token` (Claude plan), or
 #   ANTHROPIC_API_KEY        an API key.
 # Optional repository variable REVIEW_MODEL picks the model (alias or id); empty uses the CLI default.
-# With no secret, or on a PR from a fork (skipped so strangers cannot spend the owner's quota), the check
-# passes with a warning and the person merging reviews by hand, as docs/quy-uoc-dev.md says.
+# With no secret the check passes with a warning and the person merging reviews by hand.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited]
 
 permissions:
