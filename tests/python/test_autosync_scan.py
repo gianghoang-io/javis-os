@@ -571,6 +571,87 @@ def test_gitleaks_uses_gate_owned_config():
               f"got {config_path_arg!r}")
 
 
+def test_gitleaks_config_enables_default_rules():
+    """The gate-owned .gitleaks.toml must include [extend] useDefault=true.
+
+    A file passed with --config replaces the entire default ruleset in gitleaks v8.
+    Without useDefault=true, zero rules are active, so no secret is ever flagged.
+    """
+    from pathlib import Path
+    config_path = ROOT / "tools" / "autosync" / ".gitleaks.toml"
+    config_text = config_path.read_text(encoding="utf-8")
+
+    check("gitleaks config exists",
+          config_path.exists(), "tools/autosync/.gitleaks.toml missing")
+    check("gitleaks config has [extend] useDefault = true (keeps all built-in rules)",
+          "useDefault" in config_text and "true" in config_text.lower(),
+          "without useDefault=true the --config flag disables every built-in rule")
+
+
+def test_gitleaks_has_report_path_stdout():
+    """gitleaks args must include --report-path /dev/stdout.
+
+    In gitleaks v8.18+, --report-path is required to write JSON output; without
+    it stdout is always empty even when secrets are found, so _parse_gitleaks
+    sees [] and the finding is silently dropped.
+    """
+    captured_args = {}
+
+    def recording_runner(name, args, cwd):
+        captured_args[name] = list(args)
+        from autosync.scan import ToolResult
+        return ToolResult(returncode=0, stdout="[]" if name == "gitleaks" else "{}")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        from autosync.scan import run_scanners
+        run_scanners(
+            merge_dir=Path(tmpdir),
+            files=[], added_files=[],
+            allowlist_path=ROOT / "tools" / "autosync" / "egress-allowlist.txt",
+            tool_runner=recording_runner,
+        )
+
+    args = captured_args.get("gitleaks", [])
+    check("gitleaks args include --report-path",
+          "--report-path" in args,
+          f"args={args}")
+    if "--report-path" in args:
+        idx = args.index("--report-path")
+        rp = args[idx + 1] if idx + 1 < len(args) else ""
+        check("--report-path is /dev/stdout",
+              rp == "/dev/stdout",
+              f"got {rp!r}")
+
+
+def test_empty_output_with_findings_exit_fails_closed():
+    """When a tool exits with the 'findings' code but stdout is empty, block the merge.
+
+    This prevents a misconfigured tool (e.g. gitleaks without --report-path) from
+    silently returning zero findings and letting a secret through the gate.
+    """
+    from autosync.scan import run_scanners, ToolResult
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        # gitleaks exits 1 (findings) but produces no output
+        result = run_scanners(
+            merge_dir=Path(tmpdir),
+            files=[], added_files=[],
+            allowlist_path=ROOT / "tools" / "autosync" / "egress-allowlist.txt",
+            tool_runner=lambda n, a, c: ToolResult(
+                returncode=1 if n == "gitleaks" else 0,
+                stdout="" if n == "gitleaks" else "{}",
+            ),
+        )
+
+    gitleaks_findings = [f for f in result.findings if f.scanner == "gitleaks"]
+    check("gitleaks exit-1 with empty stdout produces a hard_tripwire finding (fail closed)",
+          any(f.hard_tripwire for f in gitleaks_findings),
+          f"findings={[(f.detail, f.hard_tripwire) for f in gitleaks_findings]}")
+    check("empty-output tool error -> deterministic_pass=False",
+          not result.deterministic_pass,
+          "deterministic_pass should be False when output parse fails")
+
+
 def test_run_tool_strips_credentials_from_env():
     """run_tool must not pass PYTHONPATH or secrets to scanner subprocesses.
 
@@ -626,6 +707,9 @@ if __name__ == "__main__":
     test_tool_crash_fails_closed()
     test_changed_paths_filters_external_findings()
     test_gitleaks_uses_gate_owned_config()
+    test_gitleaks_config_enables_default_rules()
+    test_gitleaks_has_report_path_stdout()
+    test_empty_output_with_findings_exit_fails_closed()
     test_run_tool_strips_credentials_from_env()
 
     if _fails:

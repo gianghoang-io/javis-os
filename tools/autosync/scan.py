@@ -402,7 +402,9 @@ _EXTERNAL_TOOL_SPECS: list[tuple[str, list[str], Callable]] = [
         "gitleaks",
         ["gitleaks", "detect", "--no-git", "--source", "MERGE_DIR",
          "--config", "GITLEAKS_CONFIG",
-         "--report-format", "json", "--exit-code", "1"],
+         # --report-path is required in gitleaks v8 to write JSON to stdout;
+         # without it the report is silently dropped and stdout is always empty.
+         "--report-format", "json", "--report-path", "/dev/stdout", "--exit-code", "1"],
         _parse_gitleaks,
     ),
     (
@@ -481,6 +483,23 @@ def _run_one_external_tool(
     if result.returncode == 0:
         # 0 always means clean (no findings) for all our tools
         return []
+
+    # Non-zero ok_code means "findings found"; empty stdout here means the
+    # tool reported an issue but produced no parseable output - treat as a
+    # tool error rather than "no findings" so the gate fails closed.
+    if not result.stdout.strip():
+        return [Finding(
+            scanner=tool_name,
+            severity="critical",
+            path="",
+            line=None,
+            detail=(
+                f"Tool error: {tool_name} exited with code {result.returncode} "
+                "but produced no output; this would suppress real findings - "
+                "merge blocked (fail closed)"
+            ),
+            hard_tripwire=True,
+        )]
 
     return parser_fn(result.stdout, merge_dir)
 
