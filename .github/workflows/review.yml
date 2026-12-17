@@ -16,6 +16,7 @@ name: Claude review
 #   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token` (Claude plan), or
 #   ANTHROPIC_API_KEY        an API key.
 # Optional repository variable REVIEW_MODEL picks the model (alias or id); empty uses the CLI default.
+# Optional repository variable REVIEW_EFFORT sets reasoning effort (low|medium|high|xhigh|max); empty means max.
 # With no secret the check passes with a warning and the person merging reviews by hand.
 on:
   pull_request:
@@ -97,6 +98,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           REVIEW_MODEL: ${{ vars.REVIEW_MODEL }}
+          REVIEW_EFFORT: ${{ vars.REVIEW_EFFORT }}
           PYTHONIOENCODING: utf-8
         run: |
           gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json title --jq .title > "$RUNNER_TEMP/title.txt"

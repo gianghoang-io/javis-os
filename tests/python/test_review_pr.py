@@ -82,6 +82,7 @@ def run_main(repo, fake, record, output, body="", exit_code=0):
     os.environ["FAKE_REVIEW_OUTPUT"] = output
     os.environ["FAKE_REVIEW_RECORD"] = str(record)
     os.environ["FAKE_REVIEW_EXIT"] = str(exit_code)
+    os.environ.pop("REVIEW_EFFORT", None)  # so the default (max) is what gets tested, not the caller's env
     code = review_pr.main(["--repo", str(repo), "--base", "main", "--title", "Change x",
                            "--body-file", str(body_file), "--out", str(out), "--claude-bin", str(fake),
                            "--model", ""])
@@ -152,6 +153,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("generated file is listed but not diffed",
           "GENERATED FILES NOT SENT" in rec["stdin"] and "+generated" not in rec["stdin"])
     check("empty --model passes no model flag", "--model" not in argv)
+    check("effort defaults to max", "--effort" in argv and argv[argv.index("--effort") + 1] == "max")
 
     imp = [{"severity": "important", "file": "app.py", "line": 1, "title": "wrong value", "detail": "x must be 1",
             "failure_scenario": "caller reads 2", "rule": "Pass 1"}]
@@ -214,6 +216,7 @@ check("nothing from the PR checkout is executed",
                                                        "npm ci", "pip install", "make ")))
 check("workflow skips fork PRs (no strangers on the owner's quota)", "IS_FORK" in wf)
 check("workflow pins the Claude Code CLI", "@anthropic-ai/claude-code@2." in wf)
+check("workflow passes the reviewer effort setting", "REVIEW_EFFORT" in wf)
 check("workflow can only comment, not push", "contents: read" in wf and "contents: write" not in wf)
 check("workflow re-reads the PR body (dismissals after a re-run)", "--json body" in wf)
 check("title goes through a file, so '-WIP' cannot look like an option", "--title-file" in wf)
