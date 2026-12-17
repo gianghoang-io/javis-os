@@ -74,7 +74,7 @@ jobs:
           path: base
           persist-credentials: false
 
-      # The PR at its merge commit, as data only (see the top of this file).
+      # The PR tree at its merge commit, as data only (see the top of this file).
       - uses: actions/checkout@v4
         if: steps.gate.outputs.run == 'true'
         with:
@@ -82,6 +82,23 @@ jobs:
           path: pr
           fetch-depth: 0
           persist-credentials: false
+
+      # Verify that the workflow file itself has not changed in this PR.
+      # Under `pull_request`, GitHub runs the workflow from the PR head, so
+      # a PR that modifies review.yml would run the modified file. This step
+      # compares the two copies fetched above and fails loudly if they differ,
+      # making any attempted bypass visible in the diff and in CI output.
+      # (review.yml is also in GATE_OWN_GLOBS so the autosync security gate
+      # blocks upstream syncs that touch it - this step covers manual PRs.)
+      - name: Verify review workflow is unchanged
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          if ! diff -q base/.github/workflows/review.yml pr/.github/workflows/review.yml > /dev/null 2>&1; then
+            echo "::error::review.yml has changed in this PR. This workflow file runs from the PR head under \`pull_request\`, so a change to it can bypass the security gate. The diff of this file will be visible in Claude's review. Add an explanation under '## Review dismissals' in the PR description and the owner must approve the change manually."
+            diff base/.github/workflows/review.yml pr/.github/workflows/review.yml || true
+            exit 1
+          fi
+          echo "review.yml is unchanged from base - workflow integrity confirmed."
 
       - uses: actions/setup-python@v5
         if: steps.gate.outputs.run == 'true'

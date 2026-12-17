@@ -220,6 +220,8 @@ check("workflow skips fork PRs (no strangers on the owner's quota)", "IS_FORK" i
 check("workflow pins the Claude Code CLI", "@anthropic-ai/claude-code@2." in wf)
 check("workflow passes the reviewer effort setting", "REVIEW_EFFORT" in wf)
 check("workflow can only comment, not push", "contents: read" in wf and "contents: write" not in wf)
+check("workflow guards against review.yml being changed in the PR",
+      "Verify review workflow is unchanged" in wf and "diff -q base/.github/workflows/review.yml" in wf)
 check("workflow re-reads the PR body (dismissals after a re-run)", "--json body" in wf)
 check("title goes through a file, so '-WIP' cannot look like an option", "--title-file" in wf)
 check("workflow fails on exit 1 and on reviewer failure", "1) echo" in wf and "*) echo" in wf)
