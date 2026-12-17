@@ -413,11 +413,30 @@ def drop_update_stash(stash_oid, restored):
 
 
 def release_source():
-    """The same official release branch that /version checks in main.py.
+    """The release branch this install updates from - the same source /version checks in main.py.
 
-    git.javisos.com (0.685.0) serves the branch from GitHub, GitLab or the Cloudflare R2 copy, whichever answers, so
-    updates keep working when one provider is down or locks the account."""
-    return "https://git.javisos.com/javis-os.git", "main"
+    Fork default: this fork's own GitHub repo. Override with JAVIS_UPDATE_REMOTE / JAVIS_UPDATE_BRANCH
+    (e.g. to point at a private mirror). `git fetch` + `git merge` run against whatever this returns."""
+    remote = os.getenv("JAVIS_UPDATE_REMOTE", "").strip() or "https://github.com/gianghoang-io/javis-os.git"
+    branch = os.getenv("JAVIS_UPDATE_BRANCH", "").strip() or "main"
+    return remote, branch
+
+
+def release_raw_base():
+    """Raw base URL that /version reads release files from (f"{base}/VERSION" etc.).
+
+    Derived from release_source() so the version /version shows and the code the update button merges
+    cannot drift: one override (JAVIS_UPDATE_REMOTE / JAVIS_UPDATE_BRANCH) moves both. JAVIS_RELEASE_RAW
+    stays an explicit escape hatch for a mirror that is not github.com (no raw.githubusercontent.com host)."""
+    explicit = os.getenv("JAVIS_RELEASE_RAW", "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+    remote, branch = release_source()
+    m = re.match(r"https?://github\.com/([^/]+?)/([^/]+?)(?:\.git)?/?$", remote)
+    if m:
+        return f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/{branch}"
+    # Non-GitHub remote with no explicit raw override: fall back to the fork default.
+    return "https://raw.githubusercontent.com/gianghoang-io/javis-os/main"
 
 
 def _switch_to_rebuilt_history(branch):

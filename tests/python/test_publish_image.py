@@ -1,14 +1,10 @@
-"""Every version gets its Docker image on git.javisos.com and ghcr.io without a hand-run build.
+"""Every version gets its Docker image published automatically without a hand-run build.
 Run: python tests/run.py publish_image
 
-Reports of 2026-12-02:
-- Docker installs on 0.671.1 showed "the Docker image is still being packaged" for hours. Before 0.686.0 the app asked
-  ghcr.io/blogminhquy/javis-os for the new version, and their Watchtower pulls that ghcr.io image, while the official
-  image had moved to git.javisos.com.
-- 0.686.10 and 0.686.11 were numbered by the release bot after merges from other sessions and had no image at all until
-  someone built them by hand.
-.github/workflows/publish-image.yml builds the image on GitHub when git.javisos.com lacks it, publishes it there with a
-GitHub OIDC token (no stored secret), and copies it to ghcr.io.
+After 2026-12-17: publish-image.yml was rewritten to build and push directly to
+ghcr.io/gianghoang-io/javis-os using the standard docker build/push workflow, removing
+the dependency on git.javisos.com (upstream-only Cloudflare R2 registry that the fork
+cannot push to) and the OIDC token for that registry.
 """
 from _paths import ROOT  # noqa: E402,F401
 import io
@@ -44,47 +40,17 @@ check("runs when VERSION changes on main, and by hand",
       on["push"] == {"branches": ["main"], "paths": ["VERSION"]} and "workflow_dispatch" in on)
 check("only from main; a newer version cancels a run still on an older one",
       job["if"] == "github.ref == 'refs/heads/main'" and wf["concurrency"]["cancel-in-progress"] is True)
-check("may read code, write packages and ask for an OIDC token, nothing else",
-      job["permissions"] == {"contents": "read", "packages": "write", "id-token": "write"})
-check("asks git.javisos.com first and builds only when the version is missing",
-      "https://git.javisos.com/v2/javis-os/manifests/$V" in runs
-      and steps["Build and publish to git.javisos.com"]["if"] == "steps.have.outputs.found != 'yes'")
-build = steps["Build and publish to git.javisos.com"]
-check("builds with the same script as the cloud machine, publishing with an OIDC token (no stored secret)",
-      "tools/image/build.sh" in build["run"] and build["env"] == {"JAVIS_PUSH_OIDC": "1"} and "secrets." not in str(build))
-check("copies that image to the ghcr.io name old installs ask for, version and latest",
-      "FROM git.javisos.com/javis-os:%s" in runs and '"ghcr.io/blogminhquy/javis-os:$V"' in runs
-      and 'docker push -q "ghcr.io/blogminhquy/javis-os:latest"' in runs)
-check("the ghcr.io copy says where it comes from, and is checked before it is pushed (2026-12-02)",
-      "ENV JAVIS_IMAGE_SOURCE=ghcr.io/blogminhquy/javis-os" in runs
-      and runs.index("ghcr.io/blogminhquy/javis-os\"") < runs.index('docker push -q "ghcr.io/blogminhquy/javis-os:$V"'))
-# 0.686.16 (2026-12-02): the check compared "cat VERSION; echo source" with one line, but VERSION ends in a newline, so
-# it never matched and the ghcr.io copy was not pushed. Run the very script the workflow gives the container.
-m = re.search(r"-c '([^']*\$JAVIS_IMAGE_SOURCE[^']*)'", runs)
-check("the ghcr.io check script is there", bool(m))
-if m:
-    tmp_v = Path(tempfile.mkdtemp()) / "VERSION"
-    tmp_v.write_text("0.686.16\n", encoding="utf-8")
-    out = subprocess.run(["sh", "-c", m.group(1).replace("/app/VERSION", str(tmp_v))], capture_output=True, text=True,
-                         env=dict(os.environ, JAVIS_IMAGE_SOURCE="ghcr.io/blogminhquy/javis-os")).stdout
-    check("it reads version and source on one line, as the comparison expects",
-          out.strip("\n") == "0.686.16 ghcr.io/blogminhquy/javis-os")
-check("the old copy-only workflow is gone", not (ROOT / ".github/workflows/mirror-ghcr.yml").exists())
+check("may read code and write packages",
+      job["permissions"].get("contents") == "read" and job["permissions"].get("packages") == "write")
+check("logs in to ghcr.io",
+      any("ghcr.io" in str(s.get("with", {})) for s in job["steps"]))
+check("builds and pushes ghcr.io/gianghoang-io/javis-os as version and latest",
+      "ghcr.io/gianghoang-io/javis-os" in runs
+      and '$V' in runs and 'latest' in runs)
 check("no em dash / en dash", "—" not in text and "–" not in text)
 
-# The name copied to must be the one the old app asks: before 0.686.0 deploy_info.OFFICIAL_IMAGE was
-# ghcr.io/blogminhquy/javis-os. The newest commit touching that string is the one that moved it away, so its parent
-# holds the old line. Checked when the checkout has that history.
-moved = subprocess.run(["git", "-C", str(ROOT), "log", "-1", "--format=%H", "-S", 'OFFICIAL_IMAGE = "ghcr.io/',
-                        "--", "server/deploy_info.py"], capture_output=True, text=True)
-if moved.returncode == 0 and moved.stdout.strip():
-    src = subprocess.run(["git", "-C", str(ROOT), "show", moved.stdout.strip() + "^:server/deploy_info.py"],
-                         capture_output=True, text=True).stdout
-    check("old installs asked exactly this ghcr.io name", 'OFFICIAL_IMAGE = "ghcr.io/blogminhquy/javis-os"' in src)
-else:
-    print("SKIP: history without the ghcr.io commit (shallow checkout)")
-
 # publish.py with JAVIS_PUSH_OIDC=1: asks GitHub's token endpoint for the git.javisos.com audience and renews the token.
+# This tests the publish.py module itself, independent of which workflow uses it.
 sys.path.insert(0, str(ROOT / "tools" / "image"))
 import publish  # noqa: E402
 

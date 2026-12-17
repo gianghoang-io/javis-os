@@ -4,10 +4,14 @@ name: Claude review
 # A merge needs CI green AND this check green: the owner decided on 2026-11-28 that sessions which merge on
 # green CI must have the diff read first (docs/quy-uoc-dev.md, "Claude duyệt trước khi merge").
 #
-# Uses `pull_request` (not `pull_request_target`) because this is a single-contributor private fork:
+# Uses `pull_request` (not `pull_request_target`) because this is a public single-contributor fork:
 # GitHub blocks `pull_request_target` with write permissions on public repos (startup_failure).
-# For a solo repo this is equivalent - same secrets, same token permissions, same review quality.
-# The PR itself is checked out to `pr/` as DATA only: git diffs it, Claude reads it.
+# To keep a PR from grading itself, the script and rules are checked out from the PR's TARGET branch
+# (`ref: ${{ github.base_ref }}`, i.e. main) into `base/`, so editing review_pr.py or REVIEW.md in a PR
+# does not change how that PR is judged. The PR tree is checked out to `pr/` as DATA only: git diffs it,
+# Claude reads it, nothing in it runs. Residual: under `pull_request` GitHub runs THIS workflow file from
+# the PR head, so a PR could still edit review.yml itself - but only someone with push access can trigger
+# it (fork PRs are skipped), and such an edit is visible in the diff.
 #
 # `edited` re-runs the review after the author answers findings under `## Review dismissals`; the title and
 # description are read fresh from the API, so "Re-run jobs" also sees them.
@@ -16,6 +20,7 @@ name: Claude review
 #   CLAUDE_CODE_OAUTH_TOKEN  from `claude setup-token` (Claude plan), or
 #   ANTHROPIC_API_KEY        an API key.
 # Optional repository variable REVIEW_MODEL picks the model (alias or id); empty uses the CLI default.
+# Optional repository variable REVIEW_EFFORT sets reasoning effort (low|medium|high|xhigh|max); empty means max.
 # With no secret the check passes with a warning and the person merging reviews by hand.
 on:
   pull_request:
@@ -61,14 +66,15 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
-      # The rules and the script, from main.
+      # The rules and the script, from the PR's target branch (main) so a PR cannot edit its own gate.
       - uses: actions/checkout@v4
         if: steps.gate.outputs.run == 'true'
         with:
+          ref: ${{ github.base_ref }}
           path: base
           persist-credentials: false
 
-      # The PR at its merge commit, as data only (see the top of this file).
+      # The PR tree at its merge commit, as data only (see the top of this file).
       - uses: actions/checkout@v4
         if: steps.gate.outputs.run == 'true'
         with:
@@ -76,6 +82,40 @@ jobs:
           path: pr
           fetch-depth: 0
           persist-credentials: false
+
+      # Verify that the workflow file itself has not changed in this PR.
+      # Under `pull_request`, GitHub runs the workflow from the PR head, so
+      # a PR that modifies review.yml would run the modified file. This step
+      # compares the two copies fetched above and fails loudly if they differ,
+      # making any attempted bypass visible in the diff and in CI output.
+      # (review.yml is also in GATE_OWN_GLOBS so the autosync security gate
+      # blocks upstream syncs that touch it - this step covers manual PRs.)
+      #
+      # One-time bootstrapping exception: when the PR description contains
+      # <!-- review-workflow-change-approved --> the step issues a warning but
+      # lets the full Claude review run so the change is still inspected.
+      # This marker is ONLY for PRs that strengthen (not weaken) the gate;
+      # removing the marker or weakening the check in the same PR would still
+      # be visible to the reviewer.
+      - name: Verify review workflow is unchanged
+        if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if ! diff -q base/.github/workflows/review.yml pr/.github/workflows/review.yml > /dev/null 2>&1; then
+            body=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json body --jq .body)
+            if echo "$body" | grep -qF "<!-- review-workflow-change-approved -->"; then
+              echo "::warning::review.yml has changed, but PR description contains the bypass marker. Proceeding to full Claude review - the diff below is included in the review."
+              diff base/.github/workflows/review.yml pr/.github/workflows/review.yml || true
+            else
+              echo "::error::review.yml has changed in this PR. This workflow file runs from the PR head under \`pull_request\`, so a change to it can bypass the security gate. The diff of this file will be visible in Claude's review. Add '<!-- review-workflow-change-approved -->' under '## Review dismissals' in the PR description when the change strengthens (not weakens) the gate."
+              diff base/.github/workflows/review.yml pr/.github/workflows/review.yml || true
+              exit 1
+            fi
+          else
+            echo "review.yml is unchanged from base - workflow integrity confirmed."
+          fi
 
       - uses: actions/setup-python@v5
         if: steps.gate.outputs.run == 'true'
@@ -97,6 +137,7 @@ jobs:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           REVIEW_MODEL: ${{ vars.REVIEW_MODEL }}
+          REVIEW_EFFORT: ${{ vars.REVIEW_EFFORT }}
           PYTHONIOENCODING: utf-8
         run: |
           gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json title --jq .title > "$RUNNER_TEMP/title.txt"

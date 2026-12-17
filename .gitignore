@@ -181,6 +181,7 @@ brain/Memory/
 .superpowers/
 .claude/worktrees/
 .codex-tmp/
+CLAUDE.local.md
 
 # Cấu hình chạy dev preview cục bộ (đường dẫn theo máy, không thuộc sản phẩm)
 .claude/launch.json

@@ -232,7 +232,7 @@ def render_comment(summary: str, findings: list[dict], left_out: list[str]) -> s
     return "\n".join(lines) + "\n"
 
 
-def run_reviewer(prompt: str, claude_bin: str, model: str, cwd: Path = ROOT, timeout: int = 1200) -> str:
+def run_reviewer(prompt: str, claude_bin: str, model: str, effort: str = "", cwd: Path = ROOT, timeout: int = 1200) -> str:
     cmd = [
         claude_bin, "-p",
         "--output-format", "json",
@@ -244,6 +244,8 @@ def run_reviewer(prompt: str, claude_bin: str, model: str, cwd: Path = ROOT, tim
     ]
     if model:
         cmd += ["--model", model]
+    if effort:
+        cmd += ["--effort", effort]
     try:
         proc = subprocess.run(cmd, input=prompt, cwd=cwd, capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=timeout)
@@ -262,6 +264,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--body-file", help="file holding the PR description")
     parser.add_argument("--out", required=True, help="where to write the comment (markdown)")
     parser.add_argument("--model", default=os.environ.get("REVIEW_MODEL", ""), help="model alias or id")
+    parser.add_argument("--effort", default=os.environ.get("REVIEW_EFFORT", "").strip() or "max",
+                        help="reasoning effort: low|medium|high|xhigh|max (default max)")
     parser.add_argument("--claude-bin", default=os.environ.get("CLAUDE_BIN", "claude"))
     parser.add_argument("--repo", default=str(ROOT), help="checkout of the PR to review")
     parser.add_argument("--rules", help="review rules file; default REVIEW.md inside --repo. CI passes the base branch's copy")
@@ -307,7 +311,7 @@ def _review(args: argparse.Namespace, out: Path) -> int:
         return 0
 
     try:
-        answer = parse_reviewer_output(run_reviewer(prompt, args.claude_bin, args.model, cwd=repo))
+        answer = parse_reviewer_output(run_reviewer(prompt, args.claude_bin, args.model, args.effort, cwd=repo))
     except ReviewerError as exc:
         _write_failure(out, str(exc))
         print(f"reviewer failed: {exc}", file=sys.stderr)

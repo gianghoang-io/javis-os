@@ -119,7 +119,7 @@ with tempfile.TemporaryDirectory(prefix="javis-rebuilt-") as tmp:
     finally:
         updater.ROOT, updater.release_source = previous_root, previous_source
 
-check("the release source is git.javisos.com", updater.release_source() == ("https://git.javisos.com/javis-os.git", "main"))
+check("the release source is github.com/gianghoang-io", updater.release_source() == ("https://github.com/gianghoang-io/javis-os.git", "main"))
 
 if fails:
     print(f"THẤT BẠI {len(fails)}: {fails}")

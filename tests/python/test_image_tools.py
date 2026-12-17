@@ -31,7 +31,7 @@ def check(name, cond, extra=None):
 
 
 OFFICIAL = deploy_info.OFFICIAL_IMAGE
-check("the official image lives on git.javisos.com", OFFICIAL == "git.javisos.com/javis-os")
+check("the official image lives on ghcr.io/gianghoang-io", OFFICIAL == "ghcr.io/gianghoang-io/javis-os")
 for f in ("docker-compose.yml", "docker-compose.hostinger.yml", "docker-compose.build.yml"):
     images = re.findall(r"^\s*image:\s*(\S+)", (ROOT / f).read_text(encoding="utf-8"), re.M)
     check(f"{f} runs the official image", f"{OFFICIAL}:latest" in images, images)

@@ -9,7 +9,7 @@
 # same VPS and a VPS without Traefik: docs/dev/hostinger-compose.md
 services:
   javis:
-    image: git.javisos.com/javis-os:latest
+    image: ghcr.io/gianghoang-io/javis-os:latest
     container_name: ${JAVIS_NAME:-javis}
     restart: unless-stopped
     pull_policy: always

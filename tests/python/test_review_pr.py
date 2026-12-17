@@ -82,6 +82,7 @@ def run_main(repo, fake, record, output, body="", exit_code=0):
     os.environ["FAKE_REVIEW_OUTPUT"] = output
     os.environ["FAKE_REVIEW_RECORD"] = str(record)
     os.environ["FAKE_REVIEW_EXIT"] = str(exit_code)
+    os.environ.pop("REVIEW_EFFORT", None)  # so the default (max) is what gets tested, not the caller's env
     code = review_pr.main(["--repo", str(repo), "--base", "main", "--title", "Change x",
                            "--body-file", str(body_file), "--out", str(out), "--claude-bin", str(fake),
                            "--model", ""])
@@ -152,6 +153,7 @@ with tempfile.TemporaryDirectory() as tmp:
     check("generated file is listed but not diffed",
           "GENERATED FILES NOT SENT" in rec["stdin"] and "+generated" not in rec["stdin"])
     check("empty --model passes no model flag", "--model" not in argv)
+    check("effort defaults to max", "--effort" in argv and argv[argv.index("--effort") + 1] == "max")
 
     imp = [{"severity": "important", "file": "app.py", "line": 1, "title": "wrong value", "detail": "x must be 1",
             "failure_scenario": "caller reads 2", "rule": "Pass 1"}]
@@ -201,8 +203,10 @@ for key in ("FAKE_REVIEW_OUTPUT", "FAKE_REVIEW_RECORD", "FAKE_REVIEW_EXIT"):
 wf = (ROOT / ".github/workflows/review.yml").read_text(encoding="utf-8")
 check("workflow runs main's script on main's rules",
       "python base/tools/review_pr.py --repo pr --rules base/REVIEW.md" in wf)
-check("workflow uses pull_request_target so a PR cannot edit its own gate",
-      "pull_request_target:" in wf and "\n  pull_request:" not in wf)
+check("workflow uses pull_request trigger (pull_request_target blocked on public repos with write perms)",
+      "pull_request:" in wf and "pull_request_target:" not in wf)
+check("base checkout pins script and rules to the target branch so a PR cannot grade itself",
+      "ref: ${{ github.base_ref }}" in wf)
 check("workflow has no second trigger giving a duplicate check",
       "\n  push:" not in wf and "workflow_dispatch" not in wf)
 check("PR checkout is the merge ref, without credentials",
@@ -214,7 +218,10 @@ check("nothing from the PR checkout is executed",
                                                        "npm ci", "pip install", "make ")))
 check("workflow skips fork PRs (no strangers on the owner's quota)", "IS_FORK" in wf)
 check("workflow pins the Claude Code CLI", "@anthropic-ai/claude-code@2." in wf)
+check("workflow passes the reviewer effort setting", "REVIEW_EFFORT" in wf)
 check("workflow can only comment, not push", "contents: read" in wf and "contents: write" not in wf)
+check("workflow guards against review.yml being changed in the PR",
+      "Verify review workflow is unchanged" in wf and "diff -q base/.github/workflows/review.yml" in wf)
 check("workflow re-reads the PR body (dismissals after a re-run)", "--json body" in wf)
 check("title goes through a file, so '-WIP' cannot look like an option", "--title-file" in wf)
 check("workflow fails on exit 1 and on reviewer failure", "1) echo" in wf and "*) echo" in wf)

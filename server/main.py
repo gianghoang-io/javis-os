@@ -20970,9 +20970,12 @@ async def config():
 # ============================================
 # Phiên bản + cập nhật trong UI
 # ============================================
-# Release files (VERSION, CHANGELOG, ANNOUNCEMENTS) come from git.javisos.com, which serves the main branch from
-# GitHub, GitLab or the Cloudflare R2 copy, whichever answers first (0.685.0).
-RELEASE_RAW = "https://git.javisos.com/javis-os/raw"
+# Release files (VERSION, CHANGELOG, ANNOUNCEMENTS) are read from this fork's GitHub repo (raw.githubusercontent.com).
+# Release files (VERSION, CHANGELOG, ANNOUNCEMENTS) are read as f"{RELEASE_RAW}/<file>". The base is DERIVED
+# from updater.release_source() (JAVIS_UPDATE_REMOTE / JAVIS_UPDATE_BRANCH) so the version shown here and the
+# code the update button merges cannot drift. JAVIS_RELEASE_RAW overrides for a non-GitHub mirror.
+import updater
+RELEASE_RAW = updater.release_raw_base()
 _UPDATE_TASKS = set()   # giữ ref mạnh cho asyncio.create_task (tránh GC nuốt mất task)
 
 

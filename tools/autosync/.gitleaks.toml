@@ -1,0 +1,9 @@
+# Gate-owned gitleaks configuration.
+# This file lives inside tools/autosync/ so upstream commits cannot supply
+# a permissive config in the repo root to disable secret scanning.
+# useDefault = true keeps all built-in rules active; a --config flag without
+# this line replaces the default ruleset and would leave zero rules.
+title = "javis-os autosync gate"
+
+[extend]
+useDefault = true

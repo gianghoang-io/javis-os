@@ -25,8 +25,10 @@ def deploy_mode() -> str:
     return "native"
 
 
-# The official image lives on git.javisos.com (Cloudflare R2) since 0.686.0; ghcr.io went with the GitHub account.
-OFFICIAL_IMAGE = "git.javisos.com/javis-os"
+# The image this fork's Docker installs pull and auto-update to. Defaults to this fork's GHCR image; override with
+# JAVIS_OFFICIAL_IMAGE. Keep this in sync with the `image:` line in docker-compose.yml, and publish the image there
+# from your own CI for the Docker update path to actually deliver new versions.
+OFFICIAL_IMAGE = os.getenv("JAVIS_OFFICIAL_IMAGE", "").strip() or "ghcr.io/gianghoang-io/javis-os"
 
 
 def image_source() -> str:
@@ -40,7 +42,8 @@ def pulls_from_github() -> bool:
     is kept up to date, but it lives on GitHub: when GitHub locked the account in late 2026 those installs could not
     update for days. The copy is stamped with its own JAVIS_IMAGE_SOURCE (publish-image.yml), read here rather than
     named, so the version card can show the one-time move to OFFICIAL_IMAGE."""
-    return deploy_mode() == "docker" and image_source().startswith("ghcr.io/")
+    src = image_source()
+    return deploy_mode() == "docker" and src.startswith("ghcr.io/") and src != OFFICIAL_IMAGE
 
 
 def docker_gateway() -> str:
