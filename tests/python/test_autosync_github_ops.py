@@ -127,7 +127,9 @@ def test_create_branch_from_merge_excludes_fork_only_files():
         # 1. Create the "upstream" bare/plain repo
         upstream_dir = os.path.join(tmpdir, "upstream")
         os.makedirs(upstream_dir)
-        _git_run(upstream_dir, "init")
+        # Use -b main explicitly so the branch name is "main" regardless of
+        # the system's init.defaultBranch config (CI runners may default to "master").
+        _git_run(upstream_dir, "init", "-b", "main")
         _git_run(upstream_dir, "config", "user.email", "test@test.com")
         _git_run(upstream_dir, "config", "user.name", "Test")
 
