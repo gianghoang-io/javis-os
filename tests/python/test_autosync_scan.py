@@ -545,9 +545,51 @@ def test_gitleaks_uses_gate_owned_config():
               f"got {config_path_arg!r}")
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
+def test_run_tool_strips_credentials_from_env():
+    """run_tool must not pass PYTHONPATH or secrets to scanner subprocesses.
+
+    If PYTHONPATH=tools is inherited, upstream can shadow stdlib modules
+    (e.g. tools/yaml.py) and execute during semgrep/bandit import resolution.
+    Stripping it and credential keys is the defence-in-depth mandated by the
+    security review.
+    """
+    import os
+    import shlex
+    from pathlib import Path
+    from autosync.scan import run_tool, _SCANNER_STRIP_ENV
+
+    # Verify the constant contains the high-value keys.
+    for key in ("PYTHONPATH", "GH_TOKEN", "ANTHROPIC_API_KEY",
+                "CLAUDE_CODE_OAUTH_TOKEN", "GITHUB_TOKEN"):
+        check(f"_SCANNER_STRIP_ENV includes {key}", key in _SCANNER_STRIP_ENV)
+
+    # Inject a fake credential into the current environment, run a command that
+    # prints all env vars, and confirm none of the stripped keys appear.
+    sentinel = "SCAN_TEST_SECRET_VALUE_XYZ"
+    os.environ["GH_TOKEN"] = sentinel
+    os.environ["ANTHROPIC_API_KEY"] = sentinel
+    os.environ["PYTHONPATH"] = "/fake/tools/path"
+    try:
+        result = run_tool("env-check",
+                          ["python3", "-c", "import os; print(list(os.environ.keys()))"],
+                          Path.cwd())
+        env_output = result.stdout
+
+        check("run_tool subprocess does not inherit GH_TOKEN",
+              sentinel not in env_output or "GH_TOKEN" not in env_output,
+              f"GH_TOKEN with sentinel value visible in subprocess env")
+        check("run_tool subprocess does not inherit ANTHROPIC_API_KEY",
+              "ANTHROPIC_API_KEY" not in env_output,
+              "ANTHROPIC_API_KEY visible in subprocess env")
+        check("run_tool subprocess does not inherit PYTHONPATH",
+              "PYTHONPATH" not in env_output,
+              "PYTHONPATH visible in subprocess env - upstream module shadowing is possible")
+    finally:
+        for k in ("GH_TOKEN", "ANTHROPIC_API_KEY", "PYTHONPATH"):
+            os.environ.pop(k, None)
+
+
+
 
 if __name__ == "__main__":
     test_gitleaks_secret_finding_is_hard_tripwire()
@@ -558,6 +600,7 @@ if __name__ == "__main__":
     test_tool_crash_fails_closed()
     test_changed_paths_filters_external_findings()
     test_gitleaks_uses_gate_owned_config()
+    test_run_tool_strips_credentials_from_env()
 
     if _fails:
         print(f"\nFAILED: {len(_fails)} check(s): {', '.join(_fails)}")

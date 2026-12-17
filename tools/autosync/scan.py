@@ -49,6 +49,21 @@ EXTERNAL_TOOLS: dict[str, str] = {
 # Override with the SCAN_TOOL_TIMEOUT environment variable.
 _TOOL_TIMEOUT = int(os.environ.get("SCAN_TOOL_TIMEOUT", "300"))
 
+# Environment variables that must NOT reach scanner subprocesses.
+# PYTHONPATH is stripped so that upstream code in `tools/` cannot shadow
+# stdlib modules and run during `semgrep`/`bandit` import resolution.
+# The credential keys are stripped for defence-in-depth: even if some other
+# vector executes upstream code, it cannot read them from the environment.
+_SCANNER_STRIP_ENV: frozenset[str] = frozenset({
+    "PYTHONPATH",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_OAUTH_TOKEN",
+    "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+    "ACTIONS_RUNTIME_TOKEN",
+})
+
 # Exit codes that mean "ran successfully, here are the findings" for each
 # external tool. Any *other* non-zero exit code is treated as a tool error
 # and fails closed (hard_tripwire=True, severity=critical).
@@ -119,11 +134,19 @@ def run_tool(name: str, args: list[str], cwd: Path) -> ToolResult:
     stderr is not captured so that diagnostic output from the tool reaches
     the operator's terminal directly.  stdout is decoded as UTF-8 with
     ``errors="replace"`` to handle any mojibake in tool output.
+
+    Credentials and PYTHONPATH are stripped from the subprocess environment
+    (see ``_SCANNER_STRIP_ENV``) so that upstream code in ``tools/`` cannot
+    shadow stdlib modules and run inside the scanner, and so that credentials
+    are not reachable if some other vector executes upstream code during the
+    scan.
     """
+    clean_env = {k: v for k, v in os.environ.items() if k not in _SCANNER_STRIP_ENV}
     proc = subprocess.run(
         args,
         cwd=str(cwd),
         stdout=subprocess.PIPE,
+        env=clean_env,
         timeout=_TOOL_TIMEOUT,
     )
     stdout = proc.stdout.decode("utf-8", errors="replace")
