@@ -109,18 +109,22 @@ class GitHubOps(ABC):
 
     @abstractmethod
     def post_check_status(self, sha: str, name: str, conclusion: str, summary: str) -> None:
-        """Post a commit check status (GitHub Checks API).
+        """Post a commit status via the commit-status API (not the Checks API).
+
+        Uses ``repos/{repo}/statuses/{sha}`` which works with a fine-grained PAT.
+        The Checks API (``check-runs``) requires a GitHub App installation token
+        and returns 403 when given a PAT.
 
         Parameters
         ----------
         sha:
             The commit SHA to annotate.
         name:
-            Check name shown in the GitHub UI.
+            Status context shown in the GitHub UI (used in branch-protection rules).
         conclusion:
-            One of ``"success"``, ``"failure"``, ``"neutral"``, etc.
+            ``"success"`` or ``"failure"``; anything else maps to ``"error"``.
         summary:
-            Short text shown in the check detail pane.
+            Short description truncated to 140 chars.
         """
 
     @abstractmethod
@@ -205,17 +209,22 @@ class GhCli(GitHubOps):
     # ------------------------------------------------------------------
 
     def find_open_sync(self) -> bool:
-        """Return True when a sync PR labelled with sync_label is already open."""
+        """Return True when a sync PR OR issue labelled with sync_label is already open.
+
+        Checking issues too stops a daily blocked sync from opening a fresh issue (and pushing a fresh
+        branch) every run while the previous one is still open and unaddressed."""
         try:
-            proc = self._run([
-                "gh", "pr", "list",
-                "--repo", self.repo,
-                "--label", self.sync_label,
-                "--state", "open",
-                "--json", "number",
-            ])
-            items = json.loads(proc.stdout)
-            return len(items) > 0
+            for kind in ("pr", "issue"):
+                proc = self._run([
+                    "gh", kind, "list",
+                    "--repo", self.repo,
+                    "--label", self.sync_label,
+                    "--state", "open",
+                    "--json", "number",
+                ])
+                if len(json.loads(proc.stdout)) > 0:
+                    return True
+            return False
         except (subprocess.CalledProcessError, json.JSONDecodeError, OSError):
             # Fail open: if we cannot check, allow proceeding (might create duplicate)
             return False
@@ -262,20 +271,6 @@ class GhCli(GitHubOps):
                     merge_dir=merge_dir,
                 )
 
-            # Get list of changed paths between base and upstream
-            proc = self._run(
-                ["git", "diff", "--name-only", self.base_branch, upstream_sha],
-                check=False,
-            )
-            changed_paths = [p for p in proc.stdout.splitlines() if p.strip()]
-
-            # Get the full diff text
-            proc = self._run(
-                ["git", "diff", self.base_branch, upstream_sha],
-                check=False,
-            )
-            diff_text = proc.stdout
-
             # Create and switch to the new branch
             self._run(["git", "checkout", "-b", branch, self.base_branch])
 
@@ -288,21 +283,36 @@ class GhCli(GitHubOps):
             conflicted = merge_proc.returncode != 0
 
             if conflicted:
-                # Abort the merge to leave the repo clean
+                # Name the conflicting files for the issue, then abort to leave the repo clean.
+                cp = self._run(["git", "diff", "--name-only", "--diff-filter=U"], check=False)
+                conflict_paths = [p for p in cp.stdout.splitlines() if p.strip()]
                 self._run(["git", "merge", "--abort"], check=False)
-                # Switch back to base branch
                 self._run(["git", "checkout", self.base_branch], check=False)
                 return MergeOutcome(
                     conflicted=True,
                     has_changes=True,
-                    changed_paths=changed_paths,
+                    changed_paths=conflict_paths,
                     added_files=[],
-                    diff_text=diff_text,
+                    diff_text="",
                     merge_dir=merge_dir,
                 )
 
-            # Collect added files (first 4 KB of each for blob scanner)
-            # Read while merge is staged so the files are present in the tree.
+            # Commit the merge so the branch contains the merged tree.
+            # External scanners run against this committed tree.
+            self._run(["git", "commit", "--no-edit", "-m", f"chore: merge upstream into {branch}"])
+
+            # Capture the sync branch HEAD SHA for the commit-status annotation.
+            proc = self._run(["git", "rev-parse", "HEAD"])
+            sync_head_sha = proc.stdout.strip()
+
+            # What this merge INTRODUCES relative to base - the real upstream changes. A base<->upstream
+            # tree diff would instead show every fork-only file as removed and flag the gate on every run.
+            proc = self._run(["git", "diff", "--name-only", self.base_branch, "HEAD"], check=False)
+            changed_paths = [p for p in proc.stdout.splitlines() if p.strip()]
+            proc = self._run(["git", "diff", self.base_branch, "HEAD"], check=False)
+            diff_text = proc.stdout
+
+            # Collect added/changed files (first 4 KB each) for the blob scanner, from the merged tree.
             added_files: list[tuple[str, bytes]] = []
             for path in changed_paths:
                 full_path = merge_dir / path
@@ -312,23 +322,14 @@ class GhCli(GitHubOps):
                     except OSError:
                         pass
 
-            # Commit the merge so the branch contains the upstream content.
-            # External scanners run against this committed tree.
-            self._run(["git", "commit", "--no-edit", "-m", f"chore: merge upstream into {branch}"])
-
-            # Capture the sync branch HEAD SHA for check-run annotation.
-            proc = self._run(["git", "rev-parse", "HEAD"])
-            sync_head_sha = proc.stdout.strip()
-
-            # Push the branch for PR creation later (unless caller skips it).
+            # Push the branch for PR creation later (unless the caller skips it). A push failure is fatal:
+            # without the branch on the remote there is no PR to open, so fail loud instead of silently.
             if not skip_push:
-                try:
-                    self._run(["git", "push", "-u", "origin", branch])
-                except subprocess.CalledProcessError:
-                    pass  # Will fail if branch already exists; PR creation will handle
+                push = self._run(["git", "push", "-u", "origin", branch], check=False)
+                if push.returncode != 0:
+                    raise RuntimeError(f"git push failed (need push creds / SYNC_PAT): {push.stderr.strip()[:300]}")
 
-            # Leave the working tree on the sync branch with committed merge content.
-            # Callers (run_scanners) now scan the actual upstream changes.
+            # Leave the working tree on the sync branch with the committed merge content.
             return MergeOutcome(
                 conflicted=False,
                 has_changes=True,
@@ -400,30 +401,31 @@ class GhCli(GitHubOps):
                 return 0
 
     def post_check_status(self, sha: str, name: str, conclusion: str, summary: str) -> None:
-        """Post a commit check status via the gh CLI (GitHub Checks API)."""
-        # gh uses "api" to post check runs
+        """Post a commit status via the gh CLI (commit-status API).
+
+        Uses repos/{repo}/statuses/{sha}, NOT the Checks API (check-runs): the status API works with a
+        fine-grained PAT, while check-runs needs a GitHub App installation token and 403s on a PAT. `name`
+        becomes the status context, which branch protection can require as `upstream-autosync`."""
+        if not sha:
+            return
+        state = {"success": "success", "failure": "failure"}.get(conclusion, "error")
         payload = json.dumps({
-            "name": name,
-            "head_sha": sha,
-            "status": "completed",
-            "conclusion": conclusion,
-            "output": {
-                "title": name,
-                "summary": summary,
-            },
+            "state": state,
+            "context": name,
+            "description": (summary or "")[:140],
         })
         try:
             self._run(
                 [
                     "gh", "api",
                     "--method", "POST",
-                    f"repos/{self.repo}/check-runs",
+                    f"repos/{self.repo}/statuses/{sha}",
                     "--input", "-",
                 ],
                 input=payload,
             )
         except (subprocess.CalledProcessError, OSError):
-            # Best effort: do not let a check-status failure block the PR
+            # Best effort: a status-post failure must not block the PR
             pass
 
     def enable_automerge(self, pr_number: int) -> None:
@@ -434,7 +436,7 @@ class GhCli(GitHubOps):
                 "--repo", self.repo,
                 str(pr_number),
                 "--auto",
-                "--squash",
+                "--merge",
             ])
         except (subprocess.CalledProcessError, OSError):
             # Best effort: auto-merge may not be available on all repos

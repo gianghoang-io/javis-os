@@ -16,7 +16,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
           ref: main
-          persist-credentials: false
+          # Full history so git merge-base exists and git diff base..HEAD is correct.
+          fetch-depth: 0
+          # Use SYNC_PAT so git push inside the action authenticates correctly.
+          token: ${{ secrets.SYNC_PAT }}
 
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5
         with:

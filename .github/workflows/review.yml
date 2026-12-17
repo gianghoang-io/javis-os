@@ -4,10 +4,14 @@ name: Claude review
 # A merge needs CI green AND this check green: the owner decided on 2026-11-28 that sessions which merge on
 # green CI must have the diff read first (docs/quy-uoc-dev.md, "Claude duyệt trước khi merge").
 #
-# Uses `pull_request` (not `pull_request_target`) because this is a single-contributor private fork:
+# Uses `pull_request` (not `pull_request_target`) because this is a public single-contributor fork:
 # GitHub blocks `pull_request_target` with write permissions on public repos (startup_failure).
-# For a solo repo this is equivalent - same secrets, same token permissions, same review quality.
-# The PR itself is checked out to `pr/` as DATA only: git diffs it, Claude reads it.
+# To keep a PR from grading itself, the script and rules are checked out from the PR's TARGET branch
+# (`ref: ${{ github.base_ref }}`, i.e. main) into `base/`, so editing review_pr.py or REVIEW.md in a PR
+# does not change how that PR is judged. The PR tree is checked out to `pr/` as DATA only: git diffs it,
+# Claude reads it, nothing in it runs. Residual: under `pull_request` GitHub runs THIS workflow file from
+# the PR head, so a PR could still edit review.yml itself - but only someone with push access can trigger
+# it (fork PRs are skipped), and such an edit is visible in the diff.
 #
 # `edited` re-runs the review after the author answers findings under `## Review dismissals`; the title and
 # description are read fresh from the API, so "Re-run jobs" also sees them.
@@ -62,10 +66,11 @@ jobs:
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
-      # The rules and the script, from main.
+      # The rules and the script, from the PR's target branch (main) so a PR cannot edit its own gate.
       - uses: actions/checkout@v4
         if: steps.gate.outputs.run == 'true'
         with:
+          ref: ${{ github.base_ref }}
           path: base
           persist-credentials: false
 

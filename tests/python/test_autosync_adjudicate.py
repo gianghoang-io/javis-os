@@ -271,6 +271,41 @@ def test_build_prompt_contains_key_sections():
     check("prompt contains the chunk diff",
           "server/util.py" in prompt,
           "diff not in prompt")
+    check("diff section is marked as UNTRUSTED DATA",
+          "UNTRUSTED" in prompt,
+          "diff not marked untrusted - upstream content could inject instructions")
+    check("untrusted marker appears before the diff content",
+          prompt.index("UNTRUSTED") < prompt.index("server/util.py"),
+          "untrusted marker must precede the diff lines")
+
+
+# ---------------------------------------------------------------------------
+# Test 8: run_claude includes --restricted, --safe-mode, --strict-mcp-config,
+#          and --tools Read,Grep,Glob to prevent side-effects from adversarial diff.
+# ---------------------------------------------------------------------------
+
+def test_run_claude_command_has_security_flags():
+    """run_claude must pass restriction flags so adversarial diff content cannot
+    trigger side-effects (network calls, shell commands, etc.) via tool use."""
+    import inspect
+    from autosync.adjudicate import run_claude
+
+    # Inspect the source to check the flag literals are present. This is
+    # intentionally a source-level check: we cannot subprocess-intercept the
+    # real binary, and we want to guard the flag list from accidental deletion.
+    src = inspect.getsource(run_claude)
+    check("run_claude passes --restricted flag",
+          '"--restricted"' in src or "'--restricted'" in src,
+          "--restricted missing from run_claude cmd construction")
+    check("run_claude passes --safe-mode flag",
+          '"--safe-mode"' in src or "'--safe-mode'" in src,
+          "--safe-mode missing")
+    check("run_claude passes --strict-mcp-config flag",
+          '"--strict-mcp-config"' in src or "'--strict-mcp-config'" in src,
+          "--strict-mcp-config missing")
+    check("run_claude restricts tools to Read,Grep,Glob",
+          '"Read,Grep,Glob"' in src or "'Read,Grep,Glob'" in src,
+          "--tools Read,Grep,Glob missing")
 
 
 # ---------------------------------------------------------------------------
@@ -305,6 +340,7 @@ if __name__ == "__main__":
     test_pathological_diff_sets_manual_fallback()
     test_build_prompt_contains_key_sections()
     test_parse_verdict_valid_cases()
+    test_run_claude_command_has_security_flags()
 
     if _fails:
         print(f"\n{len(_fails)} test(s) FAILED: {', '.join(_fails)}")

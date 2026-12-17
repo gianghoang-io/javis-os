@@ -422,6 +422,23 @@ def release_source():
     return remote, branch
 
 
+def release_raw_base():
+    """Raw base URL that /version reads release files from (f"{base}/VERSION" etc.).
+
+    Derived from release_source() so the version /version shows and the code the update button merges
+    cannot drift: one override (JAVIS_UPDATE_REMOTE / JAVIS_UPDATE_BRANCH) moves both. JAVIS_RELEASE_RAW
+    stays an explicit escape hatch for a mirror that is not github.com (no raw.githubusercontent.com host)."""
+    explicit = os.getenv("JAVIS_RELEASE_RAW", "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+    remote, branch = release_source()
+    m = re.match(r"https?://github\.com/([^/]+?)/([^/]+?)(?:\.git)?/?$", remote)
+    if m:
+        return f"https://raw.githubusercontent.com/{m.group(1)}/{m.group(2)}/{branch}"
+    # Non-GitHub remote with no explicit raw override: fall back to the fork default.
+    return "https://raw.githubusercontent.com/gianghoang-io/javis-os/main"
+
+
 def _switch_to_rebuilt_history(branch):
     """Move onto a release branch whose history was rebuilt, when nothing local would be lost.
 

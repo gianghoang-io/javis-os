@@ -205,6 +205,8 @@ check("workflow runs main's script on main's rules",
       "python base/tools/review_pr.py --repo pr --rules base/REVIEW.md" in wf)
 check("workflow uses pull_request trigger (pull_request_target blocked on public repos with write perms)",
       "pull_request:" in wf and "pull_request_target:" not in wf)
+check("base checkout pins script and rules to the target branch so a PR cannot grade itself",
+      "ref: ${{ github.base_ref }}" in wf)
 check("workflow has no second trigger giving a duplicate check",
       "\n  push:" not in wf and "workflow_dispatch" not in wf)
 check("PR checkout is the merge ref, without credentials",
