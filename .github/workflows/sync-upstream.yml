@@ -53,6 +53,11 @@ jobs:
       - name: Install Claude Code CLI
         run: npm install -g @anthropic-ai/claude-code@2.1.332
 
+      - name: Configure git identity
+        run: |
+          git config --global user.name "javis-autosync[bot]"
+          git config --global user.email "javis-autosync[bot]@users.noreply.github.com"
+
       - name: Run sync orchestrator
         env:
           GH_TOKEN: ${{ secrets.SYNC_PAT }}

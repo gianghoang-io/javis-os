@@ -6,7 +6,7 @@ title: "Fix autosync GhCli merge wiring"
 
 ### Sửa lỗi
 
-- **Sa loi ke noi GhCli trong autosync.** Nhanh dong bo gio mang noi dung upstream thay vi cay co so. Quet ngoai chay tren cay da merge. URL upstream (https://) duoc xu ly bang FETCH_HEAD thay vi `git rev-parse`. `REVIEW_MODEL` duoc doc tu bien moi truong. `--dry-run` chay toan bo pipeline. Timeout cong cu co the cau hinh qua `SCAN_TOOL_TIMEOUT`.
+- **Sửa lỗi kết nối GhCli trong autosync.** Nhánh đồng bộ giờ mang nội dung upstream thay vì cây cơ sở. Quét ngoài chạy trên cây đã merge. URL upstream (https://) được xử lý bằng FETCH_HEAD thay vì `git rev-parse`. `REVIEW_MODEL` được đọc từ biến môi trường. `--dry-run` chạy toàn bộ pipeline. Timeout công cụ có thể cấu hình qua `SCAN_TOOL_TIMEOUT`.
 
 ## en
 

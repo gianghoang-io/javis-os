@@ -72,7 +72,7 @@ Create three labels in this repository (Settings > Labels):
        - `Windows, newest Python (server starts)`
        - Any other CI checks present
        - `Claude review` (from review.yml)
-       - `upstream-autosync` (from sync-upstream.yml - the security audit)
+       - **Do NOT add `upstream-autosync` as a required check.** That status is only posted on sync branches by the sync orchestrator — regular PRs never receive it and would be permanently blocked.
    - **Require a pull request before merging:** 0 approving reviews (auto-merge is enabled)
    - **Allow auto-merge:** Enabled
    - **Automatically delete head branches:** Enabled

@@ -45,6 +45,12 @@ def test_gate_own_files_detected():
         ".github/workflows/review.yml",
         "REVIEW.md",
         "tools/review_pr.py",
+        # Scanner ignore/config files - upstream must not add these to suppress findings
+        ".gitleaksignore",
+        ".semgrepignore",
+        ".bandit",
+        "bandit.yaml",
+        "bandit.yml",
     ]
     result = classify_paths(gate_own_candidates)
 

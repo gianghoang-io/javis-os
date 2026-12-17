@@ -32,6 +32,13 @@ GATE_OWN_GLOBS: tuple[str, ...] = (
     ".github/workflows/review.yml",
     "REVIEW.md",
     "tools/review_pr.py",
+    # Scanner ignore/config files: upstream must not add these to suppress findings
+    # (.gitleaksignore is read from --source regardless of --config)
+    ".gitleaksignore",
+    ".semgrepignore",
+    ".bandit",
+    "bandit.yaml",
+    "bandit.yml",
 )
 
 HIGH_PRIV_GLOBS: tuple[str, ...] = (
