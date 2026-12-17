@@ -28,6 +28,10 @@ GATE_OWN_GLOBS: tuple[str, ...] = (
     ".github/workflows/sync-upstream.yml",
     # The egress allowlist the gate enforces
     "tools/autosync/egress-allowlist.txt",
+    # The PR review gate: a sync PR that edits these could bypass review entirely
+    ".github/workflows/review.yml",
+    "REVIEW.md",
+    "tools/review_pr.py",
 )
 
 HIGH_PRIV_GLOBS: tuple[str, ...] = (

@@ -41,6 +41,10 @@ def test_gate_own_files_detected():
         "tools/autosync/paths.py",
         "tools/autosync/model.py",
         "tools/autosync/__init__.py",
+        # PR review gate files - an upstream sync that modifies these could bypass review
+        ".github/workflows/review.yml",
+        "REVIEW.md",
+        "tools/review_pr.py",
     ]
     result = classify_paths(gate_own_candidates)
 

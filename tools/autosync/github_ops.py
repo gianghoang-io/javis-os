@@ -131,6 +131,16 @@ class GitHubOps(ABC):
     def enable_automerge(self, pr_number: int) -> None:
         """Enable GitHub auto-merge on the given PR number."""
 
+    @abstractmethod
+    def push_branch(self, branch: str) -> None:
+        """Push a local branch to origin.
+
+        Called by the orchestrator AFTER the audit passes, so upstream workflow
+        files in the branch only hit GitHub Actions once the security gate is
+        satisfied.  Any push failure must be raised (not swallowed) so the
+        caller knows whether a PR can be opened.
+        """
+
 
 # ---------------------------------------------------------------------------
 # Real implementation over git + gh CLI
@@ -364,9 +374,13 @@ class GhCli(GitHubOps):
         if assignee:
             args += ["--assignee", assignee]
 
-        proc = self._run(args)
-        # gh outputs the issue URL on stdout
-        return proc.stdout.strip()
+        try:
+            proc = self._run(args)
+            # gh outputs the issue URL on stdout
+            return proc.stdout.strip()
+        except (subprocess.CalledProcessError, OSError):
+            # Best effort: a failed issue post must not crash the whole gate run
+            return ""
 
     def open_pr(self, title: str, body: str, labels: list[str], assignee: str) -> int:
         """Open a GitHub pull request and return its PR number."""
@@ -441,3 +455,11 @@ class GhCli(GitHubOps):
         except (subprocess.CalledProcessError, OSError):
             # Best effort: auto-merge may not be available on all repos
             pass
+
+    def push_branch(self, branch: str) -> None:
+        """Push a local branch to origin after the audit passes."""
+        push = self._run(["git", "push", "-u", "origin", branch], check=False)
+        if push.returncode != 0:
+            raise RuntimeError(
+                f"git push failed (need SYNC_PAT with Contents write): {push.stderr.strip()[:300]}"
+            )

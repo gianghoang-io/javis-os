@@ -414,6 +414,56 @@ def test_tool_crash_fails_closed():
 
 
 # ---------------------------------------------------------------------------
+# Test 7: gitleaks is called with --config pointing to gate-owned config
+# ---------------------------------------------------------------------------
+
+def test_gitleaks_uses_gate_owned_config():
+    """gitleaks must receive --config pointing to our gate-owned .gitleaks.toml,
+    not whatever upstream may have put in the repo root."""
+    captured_args = {}
+
+    def recording_runner(name, args, cwd):
+        captured_args[name] = list(args)
+        from autosync.scan import ToolResult
+        if name == "gitleaks":
+            return ToolResult(returncode=0, stdout="[]")
+        return ToolResult(returncode=0, stdout="{}")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        merge_dir = Path(tmpdir)
+        allowlist_path = ROOT / "tools" / "autosync" / "egress-allowlist.txt"
+        # Pass an explicit gitleaks_config_dir so we can verify the path
+        config_dir = ROOT / "tools" / "autosync"
+
+        from autosync.scan import run_scanners
+        run_scanners(
+            merge_dir=merge_dir,
+            files=[],
+            added_files=[],
+            allowlist_path=allowlist_path,
+            tool_runner=recording_runner,
+            gitleaks_config_dir=config_dir,
+        )
+
+    gitleaks_args = captured_args.get("gitleaks", [])
+    check("gitleaks was called", len(gitleaks_args) > 0, "gitleaks runner never called")
+
+    has_config_flag = "--config" in gitleaks_args
+    check("gitleaks args include --config flag", has_config_flag,
+          f"args={gitleaks_args}")
+
+    if has_config_flag:
+        config_idx = gitleaks_args.index("--config")
+        config_path_arg = gitleaks_args[config_idx + 1] if config_idx + 1 < len(gitleaks_args) else ""
+        check("--config points to gate-owned .gitleaks.toml (not repo root)",
+              "tools/autosync" in config_path_arg or str(config_dir) in config_path_arg,
+              f"--config value: {config_path_arg!r}")
+        check("--config value ends with .gitleaks.toml",
+              config_path_arg.endswith(".gitleaks.toml"),
+              f"got {config_path_arg!r}")
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
@@ -424,6 +474,7 @@ if __name__ == "__main__":
     test_pure_scanner_tripwire_blocks()
     test_write_signals_shape()
     test_tool_crash_fails_closed()
+    test_gitleaks_uses_gate_owned_config()
 
     if _fails:
         print(f"\nFAILED: {len(_fails)} check(s): {', '.join(_fails)}")

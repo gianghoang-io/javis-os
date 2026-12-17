@@ -110,6 +110,15 @@ def parse_verdict(stdout: str) -> str:
         result = envelope.get("result")
         if isinstance(result, dict):
             verdict_raw = result.get("verdict")
+        elif isinstance(result, str):
+            # Real claude -p --output-format json wraps the model's JSON reply as
+            # a string: {"type":"result","subtype":"success","result":"{\"verdict\":\"PASS\"}"}
+            try:
+                result_dict = json.loads(result)
+                if isinstance(result_dict, dict):
+                    verdict_raw = result_dict.get("verdict")
+            except (TypeError, ValueError):
+                pass
 
     if verdict_raw == Verdict.PASS:
         return Verdict.PASS
@@ -261,6 +270,11 @@ def adjudicate(
         try:
             envelope = json.loads(stdout)
             result = envelope.get("result", envelope)
+            if isinstance(result, str):
+                try:
+                    result = json.loads(result)
+                except (TypeError, ValueError):
+                    result = {}
             if isinstance(result, dict):
                 rationale = str(result.get("rationale", "")).strip()
                 if rationale:

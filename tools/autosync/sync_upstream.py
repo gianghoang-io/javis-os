@@ -206,9 +206,9 @@ def run(ops: GitHubOps, cfg: Config) -> Action:
     if ops.find_open_sync():
         return Action(kind="NOOP", reason="Sync PR already open")
 
-    # Step 2: test-merge upstream into a fresh branch.
+    # Step 2: test-merge upstream into a fresh branch (no push yet - push happens after audit passes).
     branch = _sync_branch_name()
-    outcome: MergeOutcome = ops.create_branch_from_merge(cfg.upstream_remote, branch)
+    outcome: MergeOutcome = ops.create_branch_from_merge(cfg.upstream_remote, branch, skip_push=True)
 
     # Step 3: no upstream changes.
     if not outcome.has_changes:
@@ -276,7 +276,7 @@ def _execute(
         ops.open_issue(
             title=f"[autosync] Upstream sync blocked: {action.reason[:100]}",
             body=body,
-            labels=[cfg.sync_label, "security"],
+            labels=[cfg.sync_label],
             assignee=cfg.assignee,
         )
         ops.post_check_status(
@@ -288,6 +288,9 @@ def _execute(
         return
 
     if action.kind == "PR_AUTOMERGE":
+        # Push the branch AFTER the audit passes so upstream workflow files
+        # do not trigger GitHub Actions before the security gate clears.
+        ops.push_branch(branch)
         body = _pr_body(action, adj_result)
         pr_number = ops.open_pr(
             title=f"[autosync] Merge upstream changes ({branch})",
@@ -340,6 +343,9 @@ class _DryRunOps(GitHubOps):
 
     def enable_automerge(self, pr_number: int) -> None:
         print(f"[dry-run] Would enable automerge on PR #{pr_number}")
+
+    def push_branch(self, branch: str) -> None:
+        print(f"[dry-run] Would push branch {branch!r} to origin")
 
 
 # ---------------------------------------------------------------------------

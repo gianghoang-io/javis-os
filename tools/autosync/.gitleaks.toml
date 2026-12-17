@@ -1,0 +1,6 @@
+# Gate-owned gitleaks configuration.
+# This file lives inside tools/autosync/ so upstream commits cannot supply
+# a permissive config in the repo root to disable secret scanning.
+# It intentionally contains no allowlist overrides - only the built-in
+# gitleaks ruleset applies.
+title = "javis-os autosync gate"

@@ -50,6 +50,9 @@ jobs:
           # semgrep and bandit via pip (pinned)
           pip install semgrep==1.84.1 bandit==1.7.10
 
+      - name: Install Claude Code CLI
+        run: npm install -g @anthropic-ai/claude-code@2.1.332
+
       - name: Run sync orchestrator
         env:
           GH_TOKEN: ${{ secrets.SYNC_PAT }}

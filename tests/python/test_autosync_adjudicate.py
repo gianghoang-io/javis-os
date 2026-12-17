@@ -329,6 +329,49 @@ def test_parse_verdict_valid_cases():
 
 
 # ---------------------------------------------------------------------------
+# Test 9: parse_verdict handles real claude -p --output-format json envelope
+#   where "result" is a JSON string, not a dict
+# ---------------------------------------------------------------------------
+
+def test_parse_verdict_real_claude_envelope():
+    """Real claude -p output: {"type":"result","subtype":"success","result":"{...}"}
+    The inner 'result' value is a JSON string, not a dict."""
+    from autosync.adjudicate import parse_verdict
+
+    # PASS via real envelope
+    inner_pass = json.dumps({"verdict": "PASS", "rationale": "looks clean"})
+    envelope_pass = json.dumps({
+        "type": "result",
+        "subtype": "success",
+        "result": inner_pass,
+    })
+    check("real envelope PASS",
+          parse_verdict(envelope_pass) == "PASS",
+          f"got {parse_verdict(envelope_pass)!r}")
+
+    # FLAG via real envelope
+    inner_flag = json.dumps({"verdict": "FLAG", "rationale": "suspicious egress"})
+    envelope_flag = json.dumps({
+        "type": "result",
+        "subtype": "success",
+        "result": inner_flag,
+    })
+    check("real envelope FLAG",
+          parse_verdict(envelope_flag) == "FLAG",
+          f"got {parse_verdict(envelope_flag)!r}")
+
+    # Malformed inner JSON is ERROR (never PASS)
+    envelope_bad_inner = json.dumps({
+        "type": "result",
+        "subtype": "success",
+        "result": "not valid json at all",
+    })
+    check("real envelope bad inner JSON -> ERROR",
+          parse_verdict(envelope_bad_inner) == "ERROR",
+          f"got {parse_verdict(envelope_bad_inner)!r}")
+
+
+# ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
 
@@ -340,6 +383,7 @@ if __name__ == "__main__":
     test_pathological_diff_sets_manual_fallback()
     test_build_prompt_contains_key_sections()
     test_parse_verdict_valid_cases()
+    test_parse_verdict_real_claude_envelope()
     test_run_claude_command_has_security_flags()
 
     if _fails:

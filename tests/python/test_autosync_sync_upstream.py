@@ -49,12 +49,13 @@ class FakeOps:
     open_pr_calls: list = field(default_factory=list)
     post_check_status_calls: list = field(default_factory=list)
     enable_automerge_calls: list = field(default_factory=list)
+    push_branch_calls: list = field(default_factory=list)
 
     def find_open_sync(self) -> bool:
         self.find_open_sync_called = True
         return self._find_open_sync_return
 
-    def create_branch_from_merge(self, upstream: str, branch: str):
+    def create_branch_from_merge(self, upstream: str, branch: str, *, skip_push: bool = False):
         self.create_branch_called = True
         return self._merge_outcome
 
@@ -71,6 +72,9 @@ class FakeOps:
 
     def enable_automerge(self, pr_number: int) -> None:
         self.enable_automerge_calls.append({"pr_number": pr_number})
+
+    def push_branch(self, branch: str) -> None:
+        self.push_branch_calls.append(branch)
 
 
 # ---------------------------------------------------------------------------
@@ -167,6 +171,9 @@ def test_clean_run_opens_pr_posts_status_enables_automerge():
           f"post_check_status_calls={ops.post_check_status_calls}")
     check("clean run -> enable_automerge called once", len(ops.enable_automerge_calls) == 1,
           f"enable_automerge_calls={ops.enable_automerge_calls}")
+    check("clean run -> push_branch called before open_pr (audit-then-push)",
+          len(ops.push_branch_calls) == 1,
+          f"push_branch_calls={ops.push_branch_calls}")
 
 
 # ---------------------------------------------------------------------------
@@ -190,6 +197,9 @@ def test_audit_flag_opens_issue_no_pr_no_execution():
           f"open_pr_calls={ops.open_pr_calls}")
     check("audit flag -> enable_automerge NOT called", len(ops.enable_automerge_calls) == 0,
           f"enable_automerge_calls={ops.enable_automerge_calls}")
+    check("audit flag -> push_branch NOT called (branch must not be pushed when blocked)",
+          len(ops.push_branch_calls) == 0,
+          f"push_branch_calls={ops.push_branch_calls}")
 
 
 # ---------------------------------------------------------------------------

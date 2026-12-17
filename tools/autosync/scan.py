@@ -378,6 +378,7 @@ _EXTERNAL_TOOL_SPECS: list[tuple[str, list[str], Callable]] = [
     (
         "gitleaks",
         ["gitleaks", "detect", "--no-git", "--source", "MERGE_DIR",
+         "--config", "GITLEAKS_CONFIG",
          "--report-format", "json", "--exit-code", "1"],
         _parse_gitleaks,
     ),
@@ -410,13 +411,17 @@ def _run_one_external_tool(
     parser_fn: Callable[[str, Path], list[Finding]],
     merge_dir: Path,
     tool_runner: Callable[[str, list[str], Path], ToolResult],
+    gitleaks_config: str = "",
 ) -> list[Finding]:
     """Run one external tool and return its findings.
 
     If the tool raises, times out, or returns an unexpected non-zero exit
     code, return a single critical hard_tripwire Finding (fail closed).
     """
-    args = [a.replace("MERGE_DIR", str(merge_dir)) for a in args_template]
+    args = [
+        a.replace("MERGE_DIR", str(merge_dir)).replace("GITLEAKS_CONFIG", gitleaks_config)
+        for a in args_template
+    ]
     ok_codes = _TOOL_FINDINGS_EXITCODES.get(tool_name, frozenset({0, 1}))
 
     try:
@@ -496,6 +501,7 @@ def run_scanners(
     allowlist_path: Path,
     *,
     tool_runner: Callable[[str, list[str], Path], ToolResult] = run_tool,
+    gitleaks_config_dir: Path | None = None,
 ) -> ScanResult:
     """Run all pure and external scanners and return aggregated results.
 
@@ -516,12 +522,21 @@ def run_scanners(
         Injectable callable with signature
         ``(name: str, args: list[str], cwd: Path) -> ToolResult``.
         Defaults to the real subprocess-based ``run_tool``.
+    gitleaks_config_dir:
+        Directory that contains the gate-owned ``.gitleaks.toml`` config.
+        Defaults to the directory of this file (the ``tools/autosync/`` folder),
+        which keeps upstream from supplying a permissive config in the repo root.
 
     Returns
     -------
     ScanResult
         All findings, deterministic_pass flag, and the signals dict.
     """
+    if gitleaks_config_dir is None:
+        gitleaks_config_dir = Path(__file__).parent
+
+    gitleaks_config = str(gitleaks_config_dir / ".gitleaks.toml")
+
     all_findings: list[Finding] = []
 
     # --- Pure scanners (deterministic, no subprocess) ---
@@ -534,7 +549,8 @@ def run_scanners(
     # --- External tools ---
     for tool_name, args_template, parser_fn in _EXTERNAL_TOOL_SPECS:
         tool_findings = _run_one_external_tool(
-            tool_name, args_template, parser_fn, merge_dir, tool_runner
+            tool_name, args_template, parser_fn, merge_dir, tool_runner,
+            gitleaks_config=gitleaks_config,
         )
         all_findings.extend(tool_findings)
 
