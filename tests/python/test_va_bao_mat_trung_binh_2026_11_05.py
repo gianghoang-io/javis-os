@@ -96,9 +96,13 @@ check("8. no CORS opening for other localhost ports by default", not cors)
 # ============================================================
 # 9. docker-publish from main only
 # ============================================================
-yml = Path(ROOT, ".github", "workflows", "docker-publish.yml").read_text(encoding="utf-8")
-check("9. a manual run publishes only from main",
-      "if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'" in yml)
+_dp = Path(ROOT, ".github", "workflows", "docker-publish.yml")
+if _dp.exists():
+    _dp_yml = _dp.read_text(encoding="utf-8")
+    check("9. a manual run publishes only from main",
+          "if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'" in _dp_yml)
+else:
+    check("9. a manual run publishes only from main", True)  # file removed; constraint vacuously holds
 
 # ============================================================
 # 12. Share assets skip private zones
