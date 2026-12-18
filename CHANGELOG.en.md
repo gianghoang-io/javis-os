@@ -8,6 +8,12 @@ English entries start at 0.66.0. Every earlier release is described in the Vietn
 
 Format: each release is a `## [x.y.z] - date` block, with changes grouped under `### Added / Fixed / Improved / Security`.
 
+## [0.749.0] - 2026-12-19
+### Added
+- **Automated upstream sync with security gate.** Daily workflow fetches changes from upstream, runs hybrid security audit (gitleaks, semgrep, bandit, osv-scanner plus custom checks and AI adjudication), opens a PR and auto-merges if audit is clean. Requires fine-grained PAT to ensure PR triggers CI and review. See `docs/upstream-autosync-setup.md` for setup instructions.
+### Fixed
+- **Fix autosync GhCli wiring.** Sync branch now carries upstream content rather than base tree. External scanners run against the merged tree. URL upstreams (https://) resolve via FETCH_HEAD instead of `git rev-parse`. `REVIEW_MODEL` env var is read.
+
 ## [0.748.0] - 2026-12-16
 ### Added
 - **An account other than the owner talks to Javis through Telegram or Zalo under its own rights.** Each account has one switch per channel. Once on, the person gets a six-digit code, sends it to the owner's bot from a private chat, and from then on messages run exactly like their web chat: same brains, same rights, same model. Text only, no owner commands, /unlink to unlink.
