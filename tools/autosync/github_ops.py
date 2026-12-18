@@ -53,7 +53,10 @@ class MergeOutcome:
     """Temporary directory holding the merged file tree (data only, never executed)."""
 
     sync_head_sha: str = ""
-    """SHA of the sync branch HEAD after committing the merge (empty when conflicted or no changes)."""
+    """SHA of the sync branch HEAD after committing the merge (empty only when has_changes=False)."""
+
+    conflicted_paths: list[str] = field(default_factory=list)
+    """Paths that had merge conflicts (--diff-filter=U), for the PR body."""
 
 
 # ---------------------------------------------------------------------------
@@ -96,8 +99,10 @@ class GitHubOps(ABC):
         Returns
         -------
         MergeOutcome
-            The result of the test-merge. When conflicted=True the branch
-            is not pushed; when has_changes=False nothing is created.
+            The result of the test-merge. When conflicted=True the conflict
+            markers are committed and the branch is pushed (unless skip_push=True),
+            so the caller can open a human-review PR; when has_changes=False
+            nothing is created.
         """
 
     @abstractmethod
@@ -105,7 +110,7 @@ class GitHubOps(ABC):
         """Open a GitHub issue and return its URL."""
 
     @abstractmethod
-    def open_pr(self, title: str, body: str, labels: list[str], assignee: str) -> int:
+    def open_pr(self, title: str, body: str, labels: list[str], assignee: str, *, draft: bool = False) -> int:
         """Open a GitHub pull request and return its PR number."""
 
     @abstractmethod
@@ -285,6 +290,10 @@ class GhCli(GitHubOps):
             # Create and switch to the new branch
             self._run(["git", "checkout", "-b", branch, self.base_branch])
 
+            # Register the 'ours' merge driver so .gitattributes merge=ours keeps the
+            # fork's version automatically (no conflict raised) for fork-owned files.
+            self._run(["git", "config", "merge.ours.driver", "true"])
+
             # Attempt the merge (staged but not yet committed)
             merge_proc = self._run(
                 ["git", "merge", "--no-commit", "--no-ff", upstream_sha],
@@ -294,18 +303,46 @@ class GhCli(GitHubOps):
             conflicted = merge_proc.returncode != 0
 
             if conflicted:
-                # Name the conflicting files for the issue, then abort to leave the repo clean.
+                # Genuine conflicts remain after merge=ours resolved owned files.
+                # Commit the conflict markers so the branch can be pushed for a human-review PR.
                 cp = self._run(["git", "diff", "--name-only", "--diff-filter=U"], check=False)
                 conflict_paths = [p for p in cp.stdout.splitlines() if p.strip()]
-                self._run(["git", "merge", "--abort"], check=False)
-                self._run(["git", "checkout", self.base_branch], check=False)
+
+                self._run(["git", "add", "-A"], check=False)
+                self._run(
+                    ["git", "commit", "-m",
+                     f"chore: merge upstream into {branch} (CONFLICTS to resolve)"],
+                    check=False,
+                )
+
+                proc = self._run(["git", "rev-parse", "HEAD"], check=False)
+                sync_head_sha = proc.stdout.strip()
+
+                # Compute full base..HEAD diff so the tamper check can see gate files
+                # that cleanly merged in alongside the conflicted ones.
+                proc = self._run(
+                    ["git", "diff", "--name-only", self.base_branch, "HEAD"], check=False
+                )
+                changed_paths = [p for p in proc.stdout.splitlines() if p.strip()]
+                proc = self._run(["git", "diff", self.base_branch, "HEAD"], check=False)
+                diff_text = proc.stdout
+
+                if not skip_push:
+                    push = self._run(["git", "push", "-u", "origin", branch], check=False)
+                    if push.returncode != 0:
+                        raise RuntimeError(
+                            f"git push failed (need push creds / SYNC_PAT): {push.stderr.strip()[:300]}"
+                        )
+
                 return MergeOutcome(
                     conflicted=True,
                     has_changes=True,
-                    changed_paths=conflict_paths,
+                    changed_paths=changed_paths,
                     added_files=[],
-                    diff_text="",
+                    diff_text=diff_text,
                     merge_dir=merge_dir,
+                    sync_head_sha=sync_head_sha,
+                    conflicted_paths=conflict_paths,
                 )
 
             # Commit the merge so the branch contains the merged tree.
@@ -388,7 +425,7 @@ class GhCli(GitHubOps):
             )
             return ""
 
-    def open_pr(self, title: str, body: str, labels: list[str], assignee: str) -> int:
+    def open_pr(self, title: str, body: str, labels: list[str], assignee: str, *, draft: bool = False) -> int:
         """Open a GitHub pull request and return its PR number."""
         args = [
             "gh", "pr", "create",
@@ -397,6 +434,8 @@ class GhCli(GitHubOps):
             "--body", body,
             "--base", self.base_branch,
         ]
+        if draft:
+            args.append("--draft")
         for label in labels:
             args += ["--label", label]
         if assignee:

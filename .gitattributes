@@ -16,6 +16,13 @@ javis.service text eol=lf
 *.ps1       text eol=crlf
 *.iss       text eol=crlf
 
+# Fork-owned files: always keep our version on merge conflict.
+docker-compose.yml              merge=ours
+docker-compose.build.yml        merge=ours
+docker-compose.hostinger.yml    merge=ours
+server/deploy_info.py           merge=ours
+.github/workflows/publish-image.yml  merge=ours
+
 # Nhị phân - không đụng.
 *.png binary
 *.jpg binary

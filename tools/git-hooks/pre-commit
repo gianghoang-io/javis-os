@@ -1,0 +1,37 @@
+#!/bin/sh
+# Pre-commit guard: keep fork-authored planning docs OFF the public repo.
+#
+# Why: this fork is public. Specs/plans reveal the security-gate internals, so
+# they must live in .superpowers/ (gitignored), never in the tracked, public
+# docs/superpowers/ tree. A spec was leaked there once (2026-12-16).
+#
+# This hook blocks a commit that ADDS a new file under docs/superpowers/specs or
+# docs/superpowers/plans. It is a local backstop; the primary rule is that the AI
+# writes planning docs into .superpowers/ in the first place.
+#
+# Merge commits are skipped, so legitimate upstream syncs (which carry upstream's
+# own specs into docs/superpowers/) are never blocked. CI runs no local hook, so
+# the autosync pipeline is unaffected.
+#
+# Install (local, per clone):  cp tools/git-hooks/pre-commit .git/hooks/pre-commit && chmod +x .git/hooks/pre-commit
+# Deliberate override:         git commit --no-verify
+
+git_dir=$(git rev-parse --git-dir)
+if [ -f "$git_dir/MERGE_HEAD" ]; then
+    exit 0
+fi
+
+blocked=$(git diff --cached --name-only --diff-filter=A | grep -E '^docs/superpowers/(specs|plans)/' || true)
+if [ -n "$blocked" ]; then
+    echo "pre-commit BLOCKED: planning docs must not be committed to the public docs/superpowers/ tree." >&2
+    echo "This fork is public; specs/plans belong in .superpowers/ (gitignored)." >&2
+    echo "" >&2
+    echo "Newly added files that triggered this:" >&2
+    echo "$blocked" | sed 's/^/  - /' >&2
+    echo "" >&2
+    echo "Fix: move them under .superpowers/specs or .superpowers/plans." >&2
+    echo "Override (only if you truly mean to publish): git commit --no-verify" >&2
+    exit 1
+fi
+
+exit 0

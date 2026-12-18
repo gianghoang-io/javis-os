@@ -13,6 +13,7 @@ on:
   # BẮT BUỘC giữ: PR từ fork KHÔNG sinh sự kiện `push` ở repo này, chỉ `pull_request` mới bắt
   # được. Repo đang có hơn 100 fork nên bỏ dòng này là đóng CI với mọi đóng góp bên ngoài.
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   # Chạy tay từ tab Actions. Vẫn giữ làm lối thoát cho nhánh không mang tiền tố `claude/`, và
   # cho việc chạy lại một commit cũ mà không phải đẩy thêm commit rác.
   workflow_dispatch:
@@ -20,7 +21,7 @@ on:
 # Commit mới lên cùng một PR (hoặc cùng một nhánh) thì huỷ lượt cũ đang chạy dở: lượt cũ kiểm một commit không còn ai merge.
 # - Nhóm theo LOẠI SỰ KIỆN + số PR (hay ref): lượt `push` và lượt `pull_request` của cùng một commit nằm hai nhóm khác nhau,
 #   không huỷ lẫn nhau (giữ đúng lựa chọn "hai run xanh" ở trên); PR khác, kể cả PR từ fork, có nhóm riêng.
-# - `main` không bao giờ bị huỷ: mỗi commit lên main giữ trọn lượt kiểm của nó. Phát hành nằm ở docker-publish.yml, workflow
+# - `main` không bao giờ bị huỷ: mỗi commit lên main giữ trọn lượt kiểm của nó. Phát hành nằm ở publish-image.yml, workflow
 #   riêng, nên nhóm ở đây không chạm tới.
 concurrency:
   group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
@@ -34,6 +35,7 @@ jobs:
   python:
     name: Test Python (nhóm ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     # Lưới an toàn cuối: bình thường ~10-13 phút. Từng file đã có hạn 20 phút (`--timeout 1200`), nên chạm mốc này
     # nghĩa là chính tests/run.py kẹt. Thiếu dòng này thì GitHub chờ tới trần mặc định 6 tiếng (lượt 26/10 treo 52 phút).
     timeout-minutes: 45
@@ -115,6 +117,7 @@ jobs:
   chung:
     name: Byte-compile, import, test JS
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
 
@@ -173,6 +176,7 @@ jobs:
   windows-newest:
     name: Windows, newest Python (server starts)
     runs-on: windows-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     defaults:
       run:
         shell: bash
@@ -234,6 +238,7 @@ jobs:
   changelog:
     name: Changelog fragment
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
         with:
@@ -258,7 +263,7 @@ jobs:
   # tức là PR có test đỏ vẫn merge được. Không dùng `!cancelled()` vì cùng lý do: huỷ lượt chạy thì check này phải đỏ.
   test:
     needs: [python, chung, changelog, windows-newest]
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
     runs-on: ubuntu-latest
     steps:
       - name: Mọi nhóm test đều phải xanh
@@ -284,6 +289,7 @@ jobs:
   do-anh:
     name: Đo kích thước ảnh Docker
     runs-on: ubuntu-latest
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
       - name: Build ảnh (không đẩy) và đọc kích thước từng lớp

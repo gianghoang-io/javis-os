@@ -249,6 +249,196 @@ def test_sync_upstream_workflow_checkout():
 
 
 # ---------------------------------------------------------------------------
+# Integration test: merge=ours driver auto-resolves owned-file conflicts
+# ---------------------------------------------------------------------------
+
+def test_owned_file_conflict_auto_resolves():
+    """docker-compose.yml conflict must be silently resolved by merge=ours driver.
+
+    Setup:
+    - upstream base: docker-compose.yml (upstream content)
+    - fork: docker-compose.yml replaced with fork content + .gitattributes setting merge=ours
+    - upstream advances: docker-compose.yml modified differently, unrelated.py added
+
+    After merge, docker-compose.yml must keep the fork's content (ours driver) and the
+    merge must NOT be reported as conflicted.
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+        upstream_dir = os.path.join(tmpdir, "upstream")
+        os.makedirs(upstream_dir)
+        _git_run(upstream_dir, "init", "-b", "main")
+        _git_run(upstream_dir, "config", "user.email", "test@test.com")
+        _git_run(upstream_dir, "config", "user.name", "Test")
+
+        Path(os.path.join(upstream_dir, "docker-compose.yml")).write_text(
+            "image: upstream/image:latest\n"
+        )
+        _git_run(upstream_dir, "add", ".")
+        _git_run(upstream_dir, "commit", "-m", "init")
+
+        fork_dir = os.path.join(tmpdir, "fork")
+        subprocess.check_call(["git", "clone", upstream_dir, fork_dir],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _git_run(fork_dir, "config", "user.email", "test@test.com")
+        _git_run(fork_dir, "config", "user.name", "Test")
+
+        # Fork customizes docker-compose.yml and locks it with merge=ours
+        Path(os.path.join(fork_dir, "docker-compose.yml")).write_text(
+            "image: ghcr.io/gianghoang-io/javis-os:latest\n"
+        )
+        Path(os.path.join(fork_dir, ".gitattributes")).write_text(
+            "docker-compose.yml merge=ours\n"
+        )
+        _git_run(fork_dir, "add", "docker-compose.yml", ".gitattributes")
+        _git_run(fork_dir, "commit", "-m", "fork: customize docker-compose")
+
+        # Upstream advances: changes docker-compose.yml differently, adds unrelated.py
+        Path(os.path.join(upstream_dir, "docker-compose.yml")).write_text(
+            "image: upstream/image:v2\n"
+        )
+        Path(os.path.join(upstream_dir, "unrelated.py")).write_text(
+            "# new upstream module\n"
+        )
+        _git_run(upstream_dir, "add", ".")
+        _git_run(upstream_dir, "commit", "-m", "upstream: update docker-compose, add unrelated.py")
+
+        _git_run(fork_dir, "remote", "add", "upstream", upstream_dir)
+        _git_run(fork_dir, "fetch", "upstream")
+
+        from autosync.github_ops import GhCli
+
+        class LocalGhCli(GhCli):
+            def _run(self, cmd: list, **kwargs):
+                if cmd[0] == "gh":
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                run_kwargs = {k: v for k, v in kwargs.items() if k not in ("cwd",)}
+                run_kwargs["cwd"] = fork_dir
+                return subprocess.run(cmd, capture_output=True, text=True, **run_kwargs)
+
+        import uuid
+        sync_branch = f"sync-ours-{uuid.uuid4().hex[:8]}"
+        ops = LocalGhCli(repo="org/repo", base_branch="main")
+
+        old_cwd = os.getcwd()
+        os.chdir(fork_dir)
+        try:
+            outcome = ops.create_branch_from_merge(upstream="upstream", branch=sync_branch)
+        finally:
+            os.chdir(old_cwd)
+
+        check("owned-file-conflict: merge=ours resolves without conflict",
+              not outcome.conflicted,
+              f"unexpected conflict: {outcome}")
+
+        dc_content = Path(os.path.join(fork_dir, "docker-compose.yml")).read_text()
+        check("owned-file-conflict: docker-compose.yml retains fork content",
+              "ghcr.io/gianghoang-io" in dc_content,
+              f"content={dc_content!r}")
+
+        check("owned-file-conflict: unrelated.py in changed_paths",
+              "unrelated.py" in outcome.changed_paths,
+              f"changed_paths={outcome.changed_paths}")
+
+
+# ---------------------------------------------------------------------------
+# Integration test: genuine conflict is committed and handed over (not aborted)
+# ---------------------------------------------------------------------------
+
+def test_genuine_conflict_hands_over():
+    """A conflict on a non-owned file must be committed and returned as conflicted=True.
+
+    Setup:
+    - upstream base: server/updater.py (shared content)
+    - fork: modifies server/updater.py (fork-specific lines on shared region)
+    - upstream advances: modifies same lines of server/updater.py (genuine conflict),
+      AND cleanly adds .semgrepignore
+
+    After create_branch_from_merge:
+    - outcome.conflicted is True  (conflict remains)
+    - server/updater.py in outcome.conflicted_paths
+    - .semgrepignore in outcome.changed_paths  (full base..HEAD diff includes it)
+    - outcome.sync_head_sha is non-empty  (merge was committed, not aborted)
+    """
+    with tempfile.TemporaryDirectory() as tmpdir:
+        upstream_dir = os.path.join(tmpdir, "upstream")
+        os.makedirs(upstream_dir)
+        _git_run(upstream_dir, "init", "-b", "main")
+        _git_run(upstream_dir, "config", "user.email", "test@test.com")
+        _git_run(upstream_dir, "config", "user.name", "Test")
+
+        server_dir_up = os.path.join(upstream_dir, "server")
+        os.makedirs(server_dir_up)
+        Path(os.path.join(server_dir_up, "updater.py")).write_text(
+            "line1\nshared_line\nline3\n"
+        )
+        _git_run(upstream_dir, "add", ".")
+        _git_run(upstream_dir, "commit", "-m", "init")
+
+        fork_dir = os.path.join(tmpdir, "fork")
+        subprocess.check_call(["git", "clone", upstream_dir, fork_dir],
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        _git_run(fork_dir, "config", "user.email", "test@test.com")
+        _git_run(fork_dir, "config", "user.name", "Test")
+
+        # Fork modifies the shared line
+        Path(os.path.join(fork_dir, "server", "updater.py")).write_text(
+            "line1\nfork_specific_line\nline3\n"
+        )
+        _git_run(fork_dir, "add", "server/updater.py")
+        _git_run(fork_dir, "commit", "-m", "fork: customize updater.py")
+
+        # Upstream advances: modifies same line differently, adds .semgrepignore
+        Path(os.path.join(server_dir_up, "updater.py")).write_text(
+            "line1\nupstream_specific_line\nline3\n"
+        )
+        Path(os.path.join(upstream_dir, ".semgrepignore")).write_text(
+            "# semgrep ignore\n"
+        )
+        _git_run(upstream_dir, "add", ".")
+        _git_run(upstream_dir, "commit", "-m", "upstream: conflict on updater.py, add .semgrepignore")
+
+        _git_run(fork_dir, "remote", "add", "upstream", upstream_dir)
+        _git_run(fork_dir, "fetch", "upstream")
+
+        from autosync.github_ops import GhCli
+
+        class LocalGhCli(GhCli):
+            def _run(self, cmd: list, **kwargs):
+                if cmd[0] == "gh":
+                    return subprocess.CompletedProcess(cmd, 0, stdout="", stderr="")
+                run_kwargs = {k: v for k, v in kwargs.items() if k not in ("cwd",)}
+                run_kwargs["cwd"] = fork_dir
+                return subprocess.run(cmd, capture_output=True, text=True, **run_kwargs)
+
+        import uuid
+        sync_branch = f"sync-conflict-{uuid.uuid4().hex[:8]}"
+        ops = LocalGhCli(repo="org/repo", base_branch="main")
+
+        old_cwd = os.getcwd()
+        os.chdir(fork_dir)
+        try:
+            outcome = ops.create_branch_from_merge(upstream="upstream", branch=sync_branch)
+        finally:
+            os.chdir(old_cwd)
+
+        check("genuine-conflict: outcome.conflicted is True",
+              outcome.conflicted is True,
+              f"outcome={outcome}")
+
+        check("genuine-conflict: server/updater.py in conflicted_paths",
+              "server/updater.py" in outcome.conflicted_paths,
+              f"conflicted_paths={outcome.conflicted_paths}")
+
+        check("genuine-conflict: .semgrepignore in changed_paths (full base..HEAD diff)",
+              ".semgrepignore" in outcome.changed_paths,
+              f"changed_paths={outcome.changed_paths}")
+
+        check("genuine-conflict: sync_head_sha is non-empty (merge committed, not aborted)",
+              bool(outcome.sync_head_sha),
+              f"sync_head_sha={outcome.sync_head_sha!r}")
+
+
+# ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
 
@@ -259,13 +449,8 @@ if __name__ == "__main__":
     test_abstract_docstring_says_statuses_not_check_runs()
     test_create_branch_from_merge_excludes_fork_only_files()
     test_sync_upstream_workflow_checkout()
-
-    if _fails:
-        print(f"\n{len(_fails)} test(s) FAILED: {', '.join(_fails)}")
-        sys.exit(1)
-    else:
-        print(f"\nAll tests passed.")
-        sys.exit(0)
+    test_owned_file_conflict_auto_resolves()
+    test_genuine_conflict_hands_over()
 
     if _fails:
         print(f"\n{len(_fails)} test(s) FAILED: {', '.join(_fails)}")

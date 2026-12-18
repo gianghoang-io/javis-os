@@ -50,6 +50,11 @@ jobs:
           HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
         run: |
           run=true
+          if [[ "${{ github.event.pull_request.draft }}" == "true" ]]; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "skip=Draft PR - skipping review"
+            exit 0
+          fi
           # Decided by state, never by branch name (anyone with push access picks a name). The release bot's PR
           # is merged with --admin within seconds, so by the time this runs it is MERGED and skipped here.
           state=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json state --jq .state)
