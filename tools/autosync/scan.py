@@ -69,10 +69,16 @@ _SCANNER_STRIP_ENV: frozenset[str] = frozenset({
 # and fails closed (hard_tripwire=True, severity=critical).
 _TOOL_FINDINGS_EXITCODES: dict[str, frozenset[int]] = {
     "gitleaks": frozenset({0, 1}),   # 0=clean, 1=leaks found (--exit-code 1)
-    "semgrep": frozenset({0, 1}),    # 0=clean, 1=findings found
+    "semgrep": frozenset({0, 1}),    # 0=clean, 1=findings found (requires --error flag)
     "bandit": frozenset({0, 1}),     # 0=no issues, 1=issues found
     "osv-scanner": frozenset({0, 1}),  # 0=clean, 1=vulns found
 }
+
+# Tools whose JSON output must be parsed even on exit 0 (defence-in-depth).
+# semgrep is included because --error makes exit 1 mean findings, but some
+# result categories (e.g. nosemgrep-suppressed rules re-enabled by
+# --disable-nosem) may not increment the exit code in all semgrep versions.
+_TOOLS_PARSE_ON_EXIT_ZERO: frozenset[str] = frozenset({"semgrep"})
 
 
 # ---------------------------------------------------------------------------
@@ -416,6 +422,9 @@ _EXTERNAL_TOOL_SPECS: list[tuple[str, list[str], Callable]] = [
          "--config", "p/javascript",
          # Disable inline # nosemgrep suppressions so upstream code cannot silence findings
          "--disable-nosem",
+         # Exit 1 when findings are present, so _TOOL_FINDINGS_EXITCODES(semgrep)={0,1} is correct.
+         # Without this flag semgrep always exits 0 and every finding is silently dropped.
+         "--error",
          "--json", "MERGE_DIR"],
         _parse_semgrep,
     ),
@@ -481,7 +490,11 @@ def _run_one_external_tool(
 
     # returncode is in ok_codes - safe to parse
     if result.returncode == 0:
-        # 0 always means clean (no findings) for all our tools
+        if tool_name in _TOOLS_PARSE_ON_EXIT_ZERO:
+            # Defence-in-depth: parse JSON even on exit 0 so findings are never
+            # silently dropped if the exit-code contract changes across versions.
+            return parser_fn(result.stdout, merge_dir) if result.stdout.strip() else []
+        # 0 always means clean (no findings) for all other tools
         return []
 
     # Non-zero ok_code means "findings found"; empty stdout here means the

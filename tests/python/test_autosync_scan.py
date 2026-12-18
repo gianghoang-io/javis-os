@@ -731,6 +731,105 @@ def test_semgrep_uses_valid_disable_nosem_flag():
           f"args={args}")
 
 
+# ---------------------------------------------------------------------------
+# Test: semgrep --error flag is present
+# ---------------------------------------------------------------------------
+
+def test_semgrep_uses_error_flag():
+    """semgrep args must include --error so exit 1 means findings found.
+
+    Without --error semgrep always exits 0 regardless of findings, so the
+    exit-code path in _run_one_external_tool silently drops every result.
+    """
+    captured_args = {}
+
+    def recording_runner(name, args, cwd):
+        captured_args[name] = list(args)
+        from autosync.scan import ToolResult
+        return ToolResult(returncode=0, stdout="[]" if name == "gitleaks" else "{}")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        from autosync.scan import run_scanners
+        run_scanners(
+            merge_dir=Path(tmpdir),
+            files=[], added_files=[],
+            allowlist_path=ROOT / "tools" / "autosync" / "egress-allowlist.txt",
+            tool_runner=recording_runner,
+        )
+
+    args = captured_args.get("semgrep", [])
+    check("semgrep args include --error",
+          "--error" in args,
+          f"args={args}")
+
+
+# ---------------------------------------------------------------------------
+# Test: semgrep findings on exit 0 are still reported (defence-in-depth)
+# ---------------------------------------------------------------------------
+
+def test_semgrep_findings_on_exit_zero_are_reported():
+    """semgrep JSON findings must be surfaced even when semgrep exits 0.
+
+    Without --error semgrep always exits 0, and some semgrep versions may exit 0
+    even with --error when all findings carry a nosemgrep annotation that
+    --disable-nosem re-enables. The gate parses semgrep's JSON output on exit 0
+    so a JavaScript ERROR-severity finding is never silently dropped.
+
+    Fail scenario: upstream sync adds a JS file with eval(). semgrep prints
+    {"results":[{..."severity":"ERROR"}]} and exits 0. Without this behaviour
+    scan.py returns no semgrep findings, deterministic_pass stays True, and the
+    AI adjudicator approves the merge.
+    """
+    from autosync.scan import run_scanners
+
+    semgrep_output = json.dumps({
+        "results": [
+            {
+                "check_id": "javascript.lang.security.eval.eval-detected",
+                "path": "frontend/evil.js",
+                "start": {"line": 7},
+                "extra": {
+                    "severity": "ERROR",
+                    "message": "Dangerous use of eval() in JavaScript.",
+                },
+            },
+        ]
+    })
+
+    # rc=0: semgrep without --error, or a version that exits 0 despite findings
+    runner = _mock_runner(
+        semgrep=(0, semgrep_output),
+        gitleaks=(0, "[]"),
+        bandit=(0, json.dumps({"results": []})),
+    )
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        merge_dir = Path(tmpdir)
+        allowlist_path = ROOT / "tools" / "autosync" / "egress-allowlist.txt"
+
+        result = run_scanners(
+            merge_dir=merge_dir,
+            files=[],
+            added_files=[],
+            allowlist_path=allowlist_path,
+            tool_runner=runner,
+        )
+
+    semgrep_findings = [f for f in result.findings if f.scanner == "semgrep"]
+    check("semgrep exit-0 with JSON findings -> findings reported",
+          len(semgrep_findings) >= 1,
+          f"got {semgrep_findings}")
+
+    critical_findings = [f for f in semgrep_findings if f.hard_tripwire]
+    check("semgrep exit-0 ERROR finding -> hard_tripwire=True",
+          len(critical_findings) >= 1,
+          f"got {[f.detail for f in semgrep_findings]}")
+
+    check("semgrep exit-0 ERROR finding -> deterministic_pass=False",
+          result.deterministic_pass is False,
+          f"got {result.deterministic_pass}")
+
+
 if __name__ == "__main__":
     test_gitleaks_secret_finding_is_hard_tripwire()
     test_clean_scanners_and_scanners_pass()
@@ -745,6 +844,8 @@ if __name__ == "__main__":
     test_empty_output_with_findings_exit_fails_closed()
     test_run_tool_strips_credentials_from_env()
     test_semgrep_uses_valid_disable_nosem_flag()
+    test_semgrep_uses_error_flag()
+    test_semgrep_findings_on_exit_zero_are_reported()
 
     if _fails:
         print(f"\nFAILED: {len(_fails)} check(s): {', '.join(_fails)}")
