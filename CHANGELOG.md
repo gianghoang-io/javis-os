@@ -6,6 +6,12 @@ Lịch sử phiên bản Javis OS. Bản mới nhất ở trên cùng. Xem ngay 
 
 Định dạng: mỗi phiên bản là một khối `## [x.y.z] - ngày`, bên dưới nhóm thay đổi theo `### Thêm mới / Sửa lỗi / Cải thiện / Bảo mật`.
 
+## [0.749.0] - 2026-12-19
+### Thêm mới
+- **Đồng bộ hóa tự động từ upstream với cổng bảo mật.** Workflow hàng ngày tìm nạp thay đổi từ upstream, chạy kiểm tra bảo mật hybrid (gitleaks, semgrep, bandit, osv-scanner cộng bộ kiểm tra tùy chỉnh + AI adjudication), mở PR và tự động hợp nhất nếu kiểm tra sạch. Yêu cầu token dùng một lần (PAT) để bảo đảm PR kích hoạt CI và review. Xem `docs/upstream-autosync-setup.md` để cấu hình.
+### Sửa lỗi
+- **Sửa lỗi kết nối GhCli trong autosync.** Nhánh đồng bộ giờ mang nội dung upstream thay vì cây cơ sở. Quét ngoài chạy trên cây đã merge. URL upstream (https://) được xử lý bằng FETCH_HEAD thay vì `git rev-parse`. `REVIEW_MODEL` được đọc từ biến môi trường.
+
 ## [0.748.0] - 2026-12-16
 ### Thêm mới
 - **Tài khoản khác chủ nhắn Javis qua Telegram, Zalo bằng đúng quyền của mình.** Mỗi tài khoản có một công tắc cho từng kênh. Bật rồi thì người đó lấy mã 6 số, gửi cho bot của chủ từ chat riêng, và từ đó tin nhắn chạy y như khi họ chat trên web: cùng brain, cùng quyền, cùng bộ não. Chỉ nhận tin chữ, không có lệnh của chủ, gửi /unlink để bỏ gắn.
