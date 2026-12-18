@@ -698,6 +698,39 @@ def test_run_tool_strips_credentials_from_env():
 
 
 
+def test_semgrep_uses_valid_disable_nosem_flag():
+    """semgrep args must use --disable-nosem, not the invalid --disable-nosemgrep.
+
+    --disable-nosemgrep is not a real semgrep flag: semgrep rejects it, exits
+    with code 2 (usage error), and scan.py fail-closes on the unexpected exit
+    code - so every sync is blocked and semgrep never actually scans. The real
+    flag that turns off inline # nosemgrep suppressions is --disable-nosem.
+    """
+    captured_args = {}
+
+    def recording_runner(name, args, cwd):
+        captured_args[name] = list(args)
+        from autosync.scan import ToolResult
+        return ToolResult(returncode=0, stdout="[]" if name == "gitleaks" else "{}")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        from autosync.scan import run_scanners
+        run_scanners(
+            merge_dir=Path(tmpdir),
+            files=[], added_files=[],
+            allowlist_path=ROOT / "tools" / "autosync" / "egress-allowlist.txt",
+            tool_runner=recording_runner,
+        )
+
+    args = captured_args.get("semgrep", [])
+    check("semgrep args use --disable-nosem",
+          "--disable-nosem" in args,
+          f"args={args}")
+    check("semgrep args do NOT use the invalid --disable-nosemgrep",
+          "--disable-nosemgrep" not in args,
+          f"args={args}")
+
+
 if __name__ == "__main__":
     test_gitleaks_secret_finding_is_hard_tripwire()
     test_clean_scanners_and_scanners_pass()
@@ -711,6 +744,7 @@ if __name__ == "__main__":
     test_gitleaks_has_report_path_stdout()
     test_empty_output_with_findings_exit_fails_closed()
     test_run_tool_strips_credentials_from_env()
+    test_semgrep_uses_valid_disable_nosem_flag()
 
     if _fails:
         print(f"\nFAILED: {len(_fails)} check(s): {', '.join(_fails)}")

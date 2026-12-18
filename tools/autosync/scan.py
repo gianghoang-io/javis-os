@@ -415,7 +415,7 @@ _EXTERNAL_TOOL_SPECS: list[tuple[str, list[str], Callable]] = [
          "--config", "p/python",
          "--config", "p/javascript",
          # Disable inline # nosemgrep suppressions so upstream code cannot silence findings
-         "--disable-nosemgrep",
+         "--disable-nosem",
          "--json", "MERGE_DIR"],
         _parse_semgrep,
     ),
