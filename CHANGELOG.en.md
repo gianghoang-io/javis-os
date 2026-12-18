@@ -8,6 +8,10 @@ English entries start at 0.66.0. Every earlier release is described in the Vietn
 
 Format: each release is a `## [x.y.z] - date` block, with changes grouped under `### Added / Fixed / Improved / Security`.
 
+## [0.749.1] - 2026-12-19
+### Fixed
+- **Fix invalid semgrep flag in the autosync security gate.** The scanner passed `--disable-nosemgrep` (not a real flag), so semgrep exited with code 2 and the gate always blocked fail-closed - semgrep never actually scanned. Changed to the correct `--disable-nosem`.
+
 ## [0.749.0] - 2026-12-19
 ### Added
 - **Automated upstream sync with security gate.** Daily workflow fetches changes from upstream, runs hybrid security audit (gitleaks, semgrep, bandit, osv-scanner plus custom checks and AI adjudication), opens a PR and auto-merges if audit is clean. Requires fine-grained PAT to ensure PR triggers CI and review. See `docs/upstream-autosync-setup.md` for setup instructions.
