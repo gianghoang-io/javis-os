@@ -5,7 +5,8 @@
 These tests cover:
 - Clean run -> open_pr, post_check_status(conclusion="success"), enable_automerge, no open_issue
 - Scan or adjudicate flags -> open_issue called, no open_pr or enable_automerge
-- Conflict -> open_issue called, no open_pr
+- Conflict -> draft PR opened, no enable_automerge, post_check_status(failure)
+- Conflict + gate-own -> ISSUE opened, no open_pr
 - Gate-own files touched -> open_issue called, no open_pr
 - find_open_sync returns True -> NOOP, nothing else called
 - MergeOutcome.has_changes=False -> NOOP, nothing else called
@@ -63,8 +64,8 @@ class FakeOps:
         self.open_issue_calls.append({"title": title, "body": body, "labels": labels, "assignee": assignee})
         return "https://github.com/owner/repo/issues/1"
 
-    def open_pr(self, title: str, body: str, labels: list, assignee: str) -> int:
-        self.open_pr_calls.append({"title": title, "body": body, "labels": labels, "assignee": assignee})
+    def open_pr(self, title: str, body: str, labels: list, assignee: str, *, draft: bool = False) -> int:
+        self.open_pr_calls.append({"title": title, "body": body, "labels": labels, "assignee": assignee, "draft": draft})
         return 42
 
     def post_check_status(self, sha: str, name: str, conclusion: str, summary: str) -> None:
@@ -81,7 +82,8 @@ class FakeOps:
 # Helpers to build fake MergeOutcome and config
 # ---------------------------------------------------------------------------
 
-def _make_merge_outcome(conflicted=False, has_changes=True, changed_paths=None, diff_text=""):
+def _make_merge_outcome(conflicted=False, has_changes=True, changed_paths=None, diff_text="",
+                        conflicted_paths=None, sync_head_sha=""):
     from autosync.github_ops import MergeOutcome
     with tempfile.TemporaryDirectory() as tmpdir:
         merge_dir = Path(tmpdir)
@@ -92,6 +94,8 @@ def _make_merge_outcome(conflicted=False, has_changes=True, changed_paths=None, 
             added_files=[],
             diff_text=diff_text or "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-old\n+new\n",
             merge_dir=merge_dir,
+            conflicted_paths=conflicted_paths or [],
+            sync_head_sha=sync_head_sha,
         )
 
 
@@ -128,13 +132,18 @@ def _make_config(scan_result=None, adjudication_result=None, threat_model_path=N
     if adjudication_result is None:
         adjudication_result = _pass_adjudication()
 
+    scan_calls = []
+    adjudicate_calls = []
+
     def fake_scan_fn(*args, **kwargs):
+        scan_calls.append(True)
         return scan_result
 
     def fake_adjudicate_fn(*args, **kwargs):
+        adjudicate_calls.append(True)
         return adjudication_result
 
-    return Config(
+    cfg = Config(
         scan_fn=fake_scan_fn,
         adjudicate_fn=fake_adjudicate_fn,
         allowlist_path=Path("/tmp/fake-allowlist.txt"),
@@ -145,6 +154,10 @@ def _make_config(scan_result=None, adjudication_result=None, threat_model_path=N
         budget_bytes=60_000,
         max_chunks=10,
     )
+    # Attach tracking lists so tests can inspect call counts
+    cfg._scan_calls = scan_calls
+    cfg._adjudicate_calls = adjudicate_calls
+    return cfg
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +176,9 @@ def test_clean_run_opens_pr_posts_status_enables_automerge():
     check("clean run -> action kind PR_AUTOMERGE", action.kind == "PR_AUTOMERGE",
           f"got {action.kind!r}")
     check("clean run -> open_pr called once", len(ops.open_pr_calls) == 1,
+          f"open_pr_calls={ops.open_pr_calls}")
+    check("clean run -> open_pr called with draft=False",
+          ops.open_pr_calls and ops.open_pr_calls[0].get("draft") is False,
           f"open_pr_calls={ops.open_pr_calls}")
     check("clean run -> open_issue NOT called", len(ops.open_issue_calls) == 0,
           f"open_issue_calls={ops.open_issue_calls}")
@@ -203,27 +219,81 @@ def test_audit_flag_opens_issue_no_pr_no_execution():
 
 
 # ---------------------------------------------------------------------------
-# Test 3: merge conflict -> open_issue
+# Test 3: merge conflict -> open draft PR, skip scanners/adjudicator
 # ---------------------------------------------------------------------------
 
-def test_conflict_opens_issue():
+def test_conflict_opens_draft_pr():
     from autosync.sync_upstream import run
 
-    merge_outcome = _make_merge_outcome(conflicted=True, has_changes=True)
+    merge_outcome = _make_merge_outcome(
+        conflicted=True,
+        has_changes=True,
+        conflicted_paths=["server/main.py", "server/api.py"],
+        sync_head_sha="abc123deadbeef",
+    )
     ops = FakeOps(_merge_outcome=merge_outcome)
     cfg = _make_config()
 
     action = run(ops, cfg)
 
-    check("conflict -> action kind ISSUE", action.kind == "ISSUE",
+    check("conflict -> action kind PR_CONFLICT", action.kind == "PR_CONFLICT",
           f"got {action.kind!r}")
-    check("conflict -> open_issue called", len(ops.open_issue_calls) >= 1,
-          f"open_issue_calls={ops.open_issue_calls}")
-    check("conflict -> open_pr NOT called", len(ops.open_pr_calls) == 0,
+    check("conflict -> open_pr called once", len(ops.open_pr_calls) == 1,
           f"open_pr_calls={ops.open_pr_calls}")
+    check("conflict -> open_pr called with draft=True",
+          ops.open_pr_calls and ops.open_pr_calls[0].get("draft") is True,
+          f"open_pr_calls={ops.open_pr_calls}")
+    check("conflict -> open_issue NOT called", len(ops.open_issue_calls) == 0,
+          f"open_issue_calls={ops.open_issue_calls}")
+    check("conflict -> enable_automerge NOT called", len(ops.enable_automerge_calls) == 0,
+          f"enable_automerge_calls={ops.enable_automerge_calls}")
     check("conflict -> post_check_status called with conclusion=failure",
           any(c["conclusion"] == "failure" for c in ops.post_check_status_calls),
           f"post_check_status_calls={ops.post_check_status_calls}")
+    check("conflict -> push_branch called once before open_pr",
+          len(ops.push_branch_calls) == 1,
+          f"push_branch_calls={ops.push_branch_calls}")
+    pr_body = ops.open_pr_calls[0]["body"] if ops.open_pr_calls else ""
+    check("conflict -> PR body contains a conflicted filename",
+          "server/main.py" in pr_body,
+          f"body={pr_body[:200]!r}")
+    check("conflict -> PR body contains resolve instructions",
+          "resolve" in pr_body or "fetch" in pr_body or "checkout" in pr_body,
+          f"body={pr_body[:200]!r}")
+    check("conflict -> scan_fn NOT called",
+          len(cfg._scan_calls) == 0,
+          f"scan_calls={cfg._scan_calls}")
+    check("conflict -> adjudicate_fn NOT called",
+          len(cfg._adjudicate_calls) == 0,
+          f"adjudicate_calls={cfg._adjudicate_calls}")
+
+
+# ---------------------------------------------------------------------------
+# Test 3b: conflict + gate-own path touched -> ISSUE (gate-own wins), no open_pr
+# ---------------------------------------------------------------------------
+
+def test_conflict_with_gate_own_opens_issue():
+    from autosync.sync_upstream import run
+
+    # tools/autosync/scan.py is a gate-own path; conflict + gate-own -> ISSUE
+    merge_outcome = _make_merge_outcome(
+        conflicted=True,
+        has_changes=True,
+        changed_paths=["tools/autosync/scan.py"],
+        conflicted_paths=["tools/autosync/scan.py"],
+        sync_head_sha="abc123deadbeef",
+    )
+    ops = FakeOps(_merge_outcome=merge_outcome)
+    cfg = _make_config()
+
+    action = run(ops, cfg)
+
+    check("conflict+gate-own -> action kind ISSUE", action.kind == "ISSUE",
+          f"got {action.kind!r}")
+    check("conflict+gate-own -> open_issue called once", len(ops.open_issue_calls) >= 1,
+          f"open_issue_calls={ops.open_issue_calls}")
+    check("conflict+gate-own -> open_pr NOT called", len(ops.open_pr_calls) == 0,
+          f"open_pr_calls={ops.open_pr_calls}")
 
 
 # ---------------------------------------------------------------------------
@@ -300,13 +370,20 @@ def test_no_changes_noop():
 # Entry point
 # ---------------------------------------------------------------------------
 
+def test_sync_upstream_installs_setuptools():
+    yml = Path(".github/workflows/sync-upstream.yml").read_text()
+    check("sync-upstream installs setuptools", "setuptools" in yml, "")
+
+
 if __name__ == "__main__":
     test_clean_run_opens_pr_posts_status_enables_automerge()
     test_audit_flag_opens_issue_no_pr_no_execution()
-    test_conflict_opens_issue()
+    test_conflict_opens_draft_pr()
+    test_conflict_with_gate_own_opens_issue()
     test_gate_own_touched_opens_issue()
     test_open_sync_exists_noop()
     test_no_changes_noop()
+    test_sync_upstream_installs_setuptools()
 
     if _fails:
         print(f"\nFAILED: {len(_fails)} check(s): {', '.join(_fails)}")

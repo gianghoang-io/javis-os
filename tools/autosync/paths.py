@@ -39,6 +39,8 @@ GATE_OWN_GLOBS: tuple[str, ...] = (
     ".bandit",
     "bandit.yaml",
     "bandit.yml",
+    # The merge-driver config: upstream must not change which files get auto-resolved
+    ".gitattributes",
 )
 
 HIGH_PRIV_GLOBS: tuple[str, ...] = (

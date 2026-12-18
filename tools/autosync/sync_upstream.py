@@ -171,6 +171,43 @@ def _pr_body(action: Action, adj_result: Optional[AdjudicationResult]) -> str:
     return "\n".join(lines)
 
 
+def _conflict_pr_body(action: Action, outcome: MergeOutcome, branch_name: str = "") -> str:
+    """Format the GitHub PR body for a merge conflict requiring manual resolution."""
+    lines = [
+        "## Upstream sync - merge conflicts",
+        "",
+        "This PR was opened automatically. The upstream merge produced conflicts that need manual resolution.",
+        "",
+        f"**Reason:** {action.reason}",
+        "",
+    ]
+
+    if outcome.conflicted_paths:
+        lines += [
+            "**Conflicted files:**",
+            "",
+        ]
+        for p in outcome.conflicted_paths:
+            lines.append(f"- `{p}`")
+        lines.append("")
+
+    checkout_ref = branch_name or "<branch>"
+    lines += [
+        "**Steps to resolve locally:**",
+        "",
+        "```",
+        "git fetch origin",
+        f"git checkout {checkout_ref}",
+        "# resolve conflicts in your editor",
+        "git add -A",
+        "git push",
+        "# then mark this PR ready for review",
+        "```",
+    ]
+
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 # End-to-end orchestration
 # ---------------------------------------------------------------------------
@@ -213,6 +250,23 @@ def run(ops: GitHubOps, cfg: Config) -> Action:
     # Step 3: no upstream changes.
     if not outcome.has_changes:
         return Action(kind="NOOP", reason="No upstream changes")
+
+    # Step 3b: short-circuit on conflict — skip scanners and AI adjudication.
+    # Classify paths so the gate-own tamper check still fires even on a conflicted merge.
+    if outcome.conflicted:
+        path_classes = classify_paths(outcome.changed_paths)
+        action = decide_action(
+            has_upstream_changes=outcome.has_changes,
+            merge_conflicted=outcome.conflicted,
+            gate_own_touched=path_classes.gate_own,
+            deterministic_pass=True,   # placeholder: gate-own or conflict decides first
+            ai_verdict="PASS",         # placeholder
+            manual_fallback=False,     # placeholder
+            has_open_sync=False,       # already checked in step 1
+        )
+        sha = outcome.sync_head_sha or cfg.head_sha
+        _execute(ops, cfg, action, None, None, branch, sha, outcome=outcome)
+        return action
 
     # Step 4: classify changed paths.
     path_classes = classify_paths(outcome.changed_paths)
@@ -263,10 +317,11 @@ def _execute(
     ops: GitHubOps,
     cfg: Config,
     action: Action,
-    scan_result: ScanResult,
-    adj_result: AdjudicationResult,
+    scan_result: Optional[ScanResult],
+    adj_result: Optional[AdjudicationResult],
     branch: str,
     sha: str,
+    outcome: Optional[MergeOutcome] = None,
 ) -> None:
     """Execute the action by calling the appropriate ops methods."""
     if action.kind == "NOOP":
@@ -279,6 +334,28 @@ def _execute(
             body=body,
             labels=[cfg.sync_label],
             assignee=cfg.assignee,
+        )
+        ops.post_check_status(
+            sha=sha,
+            name=cfg.check_name,
+            conclusion="failure",
+            summary=action.reason,
+        )
+        return
+
+    if action.kind == "PR_CONFLICT":
+        assert outcome is not None, "PR_CONFLICT requires a MergeOutcome"
+        # Push the branch now — run() suppresses the push inside create_branch_from_merge
+        # via skip_push=True (same pattern as PR_AUTOMERGE). The branch must exist on GitHub
+        # before open_pr can reference it.
+        ops.push_branch(branch)
+        body = _conflict_pr_body(action, outcome, branch_name=branch)
+        ops.open_pr(
+            title=f"[autosync] CONFLICTS - pull and resolve locally ({branch})",
+            body=body,
+            labels=[cfg.sync_label],
+            assignee=cfg.assignee,
+            draft=True,
         )
         ops.post_check_status(
             sha=sha,
@@ -335,8 +412,9 @@ class _DryRunOps(GitHubOps):
         print(f"[dry-run] Would open issue: {title!r}")
         return "dry-run"
 
-    def open_pr(self, title: str, body: str, labels: list, assignee: str) -> int:
-        print(f"[dry-run] Would open PR: {title!r}")
+    def open_pr(self, title: str, body: str, labels: list, assignee: str, *, draft: bool = False) -> int:
+        draft_str = " (draft)" if draft else ""
+        print(f"[dry-run] Would open PR{draft_str}: {title!r}")
         return 0
 
     def post_check_status(self, sha: str, name: str, conclusion: str, summary: str) -> None:

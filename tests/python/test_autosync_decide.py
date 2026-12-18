@@ -5,7 +5,8 @@
 These tests cover:
 - No upstream changes -> NOOP
 - Open sync PR already exists -> NOOP
-- Merge conflict -> ISSUE
+- Merge conflict -> PR_CONFLICT
+- Gate-own paths touched AND merge conflict -> ISSUE (gate-own wins)
 - Gate-own paths touched -> ISSUE even when deterministic_pass=True and ai_verdict=PASS
 - Deterministic scanner failed -> ISSUE
 - AI flagged -> ISSUE
@@ -80,10 +81,10 @@ def test_open_sync_exists_is_noop():
 
 
 # ---------------------------------------------------------------------------
-# Test 3: merge conflict -> ISSUE
+# Test 3: merge conflict -> PR_CONFLICT
 # ---------------------------------------------------------------------------
 
-def test_conflict_is_issue():
+def test_conflict_is_pr_conflict():
     from autosync.decide import decide_action
 
     action = decide_action(
@@ -96,11 +97,32 @@ def test_conflict_is_issue():
         has_open_sync=False,
     )
 
-    check("merge conflict -> kind=ISSUE", action.kind == "ISSUE",
+    check("merge conflict -> kind=PR_CONFLICT", action.kind == "PR_CONFLICT",
           f"got {action.kind!r}")
     check("merge conflict -> reason mentions conflict",
-          "conflict" in action.reason.lower() or "Merge conflict" in action.reason,
+          "conflict" in action.reason.lower(),
           f"got {action.reason!r}")
+
+
+# ---------------------------------------------------------------------------
+# Test 3b: gate-own AND merge conflict -> ISSUE (gate-own outranks conflict)
+# ---------------------------------------------------------------------------
+
+def test_gate_own_and_conflict_is_issue():
+    from autosync.decide import decide_action
+
+    action = decide_action(
+        has_upstream_changes=True,
+        merge_conflicted=True,
+        gate_own_touched=["tools/autosync/scan.py"],
+        deterministic_pass=True,
+        ai_verdict="PASS",
+        manual_fallback=False,
+        has_open_sync=False,
+    )
+
+    check("gate-own + conflict -> kind=ISSUE (gate-own wins)", action.kind == "ISSUE",
+          f"got {action.kind!r}")
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +263,8 @@ def test_all_clean_is_pr_automerge():
 if __name__ == "__main__":
     test_no_changes_is_noop()
     test_open_sync_exists_is_noop()
-    test_conflict_is_issue()
+    test_conflict_is_pr_conflict()
+    test_gate_own_and_conflict_is_issue()
     test_gate_own_touched_is_issue_even_when_audit_clean()
     test_deterministic_fail_is_issue()
     test_ai_flag_is_issue()

@@ -6,8 +6,8 @@ This is a pure function - it only reads its arguments and returns an Action.
 Decision precedence ladder (checked in order):
 1. not has_upstream_changes -> NOOP
 2. has_open_sync -> NOOP
-3. merge_conflicted -> ISSUE
-4. gate_own_touched is non-empty -> ISSUE (even when audit is clean)
+3. gate_own_touched is non-empty -> ISSUE (even when audit is clean)
+4. merge_conflicted -> PR_CONFLICT
 5. not deterministic_pass -> ISSUE
 6. ai_verdict != "PASS" -> ISSUE
 7. manual_fallback -> ISSUE
@@ -32,7 +32,7 @@ class Action:
     """The decision produced by the sync gate for a given upstream diff."""
 
     kind: str
-    """One of: NOOP, ISSUE, PR_AUTOMERGE."""
+    """One of: NOOP, ISSUE, PR_CONFLICT, PR_AUTOMERGE."""
 
     reason: str
     """Human-readable explanation of the decision."""
@@ -88,11 +88,7 @@ def decide_action(
     if has_open_sync:
         return Action(kind="NOOP", reason="Sync PR already open")
 
-    # 3. Test-merge produced git conflicts -> human must resolve.
-    if merge_conflicted:
-        return Action(kind="ISSUE", reason="Merge conflict")
-
-    # 4. Gate-own paths are in the diff -> must be human-reviewed regardless
+    # 3. Gate-own paths are in the diff -> must be human-reviewed regardless
     #    of scan outcome.  Return paths so the issue can cite them.
     if gate_own_touched:
         paths_str = ", ".join(gate_own_touched)
@@ -101,6 +97,10 @@ def decide_action(
             reason=f"Gate files modified: {paths_str}",
             paths=list(gate_own_touched),
         )
+
+    # 4. Test-merge produced git conflicts -> open a PR for human resolution.
+    if merge_conflicted:
+        return Action(kind="PR_CONFLICT", reason="Merge conflict")
 
     # 5. Deterministic scanner found a hard tripwire.
     if not deterministic_pass:

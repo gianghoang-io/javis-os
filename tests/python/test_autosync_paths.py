@@ -162,6 +162,17 @@ def test_mixed_list_classified_correctly():
     check("test_mixed_list: sync-upstream.yml in gate_own", ".github/workflows/sync-upstream.yml" in result.gate_own)
 
 
+
+# ---------------------------------------------------------------------------
+# Test 6: .gitattributes is gate-own (merge-driver config must be protected)
+# ---------------------------------------------------------------------------
+
+def test_gitattributes_is_gate_own():
+    from autosync.paths import classify_paths
+    result = classify_paths([".gitattributes"])
+    check("gitattributes in gate_own", ".gitattributes" in result.gate_own, result)
+
+
 # ---------------------------------------------------------------------------
 # Runner
 # ---------------------------------------------------------------------------
@@ -172,6 +183,7 @@ if __name__ == "__main__":
     test_ordinary_file_in_neither()
     test_glob_constants_exported()
     test_mixed_list_classified_correctly()
+    test_gitattributes_is_gate_own()
 
     if _fails:
         print(f"\n{len(_fails)} FAILED: {', '.join(_fails)}")
