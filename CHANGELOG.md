@@ -6,6 +6,10 @@ Lịch sử phiên bản Javis OS. Bản mới nhất ở trên cùng. Xem ngay 
 
 Định dạng: mỗi phiên bản là một khối `## [x.y.z] - ngày`, bên dưới nhóm thay đổi theo `### Thêm mới / Sửa lỗi / Cải thiện / Bảo mật`.
 
+## [0.749.1] - 2026-12-19
+### Sửa lỗi
+- **Sửa cờ semgrep không hợp lệ trong cổng bảo mật autosync.** Scanner dùng `--disable-nosemgrep` (không tồn tại), khiến semgrep thoát với mã 2 và cổng luôn bị chặn fail-closed - semgrep chưa từng quét được lần nào. Đổi thành cờ đúng `--disable-nosem`.
+
 ## [0.749.0] - 2026-12-19
 ### Thêm mới
 - **Đồng bộ hóa tự động từ upstream với cổng bảo mật.** Workflow hàng ngày tìm nạp thay đổi từ upstream, chạy kiểm tra bảo mật hybrid (gitleaks, semgrep, bandit, osv-scanner cộng bộ kiểm tra tùy chỉnh + AI adjudication), mở PR và tự động hợp nhất nếu kiểm tra sạch. Yêu cầu token dùng một lần (PAT) để bảo đảm PR kích hoạt CI và review. Xem `docs/upstream-autosync-setup.md` để cấu hình.
