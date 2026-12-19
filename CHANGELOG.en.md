@@ -8,6 +8,12 @@ English entries start at 0.66.0. Every earlier release is described in the Vietn
 
 Format: each release is a `## [x.y.z] - date` block, with changes grouped under `### Added / Fixed / Improved / Security`.
 
+## [0.750.0] - 2026-12-19
+### Added
+- **Autosync now handles conflicts gracefully.** When an upstream sync produces conflicts in non-owned files, the pipeline commits the conflict markers to the branch, opens a draft PR with resolution steps, and skips scan/AI adjudication - replacing the previous behaviour of opening an Issue.
+- **merge=ours for PROTECTED files.** `.gitattributes` now registers `merge=ours` for all fork-owned files (`docker-compose*.yml`, `server/deploy_info.py`, `.github/workflows/publish-image.yml`) so upstream changes to those files auto-resolve without conflict.
+- **Draft PR guard for CI and reviewer.** All jobs in `ci.yml` and `review.yml` now skip draft PRs and re-trigger automatically when the PR is marked ready for review.
+
 ## [0.749.1] - 2026-12-19
 ### Fixed
 - **Fix invalid semgrep flag in the autosync security gate.** The scanner passed `--disable-nosemgrep` (not a real flag), so semgrep exited with code 2 and the gate always blocked fail-closed - semgrep never actually scanned. Changed to the correct `--disable-nosem`.
