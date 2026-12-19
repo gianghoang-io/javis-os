@@ -126,6 +126,34 @@ def test_gate_own_and_conflict_is_issue():
 
 
 # ---------------------------------------------------------------------------
+# Test 3c: high-priv AND merge conflict -> ISSUE (unscanned code must not reach CI)
+# ---------------------------------------------------------------------------
+
+def test_conflict_with_high_priv_is_issue():
+    from autosync.decide import decide_action
+
+    action = decide_action(
+        has_upstream_changes=True,
+        merge_conflicted=True,
+        gate_own_touched=[],
+        high_priv_touched=[".github/workflows/desktop-installers.yml"],
+        deterministic_pass=True,
+        ai_verdict="PASS",
+        manual_fallback=False,
+        has_open_sync=False,
+    )
+
+    check("conflict + high-priv -> kind=ISSUE", action.kind == "ISSUE",
+          f"got {action.kind!r}")
+    check("conflict + high-priv -> reason mentions high-privilege paths",
+          "high-privilege" in action.reason.lower() or "high_priv" in action.reason.lower(),
+          f"got {action.reason!r}")
+    check("conflict + high-priv -> paths contains the high-priv path",
+          ".github/workflows/desktop-installers.yml" in action.paths,
+          f"got {action.paths!r}")
+
+
+# ---------------------------------------------------------------------------
 # Test 4 (Review Focus): gate-own paths touched -> ISSUE even with clean audit
 # ---------------------------------------------------------------------------
 

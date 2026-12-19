@@ -7,11 +7,12 @@ Decision precedence ladder (checked in order):
 1. not has_upstream_changes -> NOOP
 2. has_open_sync -> NOOP
 3. gate_own_touched is non-empty -> ISSUE (even when audit is clean)
-4. merge_conflicted -> PR_CONFLICT
-5. not deterministic_pass -> ISSUE
-6. ai_verdict != "PASS" -> ISSUE
-7. manual_fallback -> ISSUE
-8. All clear -> PR_AUTOMERGE
+4. merge_conflicted AND high_priv_touched -> ISSUE (unscanned code must not reach CI)
+5. merge_conflicted -> PR_CONFLICT
+6. not deterministic_pass -> ISSUE
+7. ai_verdict != "PASS" -> ISSUE
+8. manual_fallback -> ISSUE
+9. All clear -> PR_AUTOMERGE
 
 Public API
 ----------
@@ -50,6 +51,7 @@ def decide_action(
     has_upstream_changes: bool,
     merge_conflicted: bool,
     gate_own_touched: list[str],
+    high_priv_touched: "list[str] | None" = None,
     deterministic_pass: bool,
     ai_verdict: str,
     manual_fallback: bool,
@@ -66,6 +68,11 @@ def decide_action(
     gate_own_touched:
         List of gate-protected paths that appear in the diff.
         A non-empty list forces ISSUE even when the audit is clean.
+    high_priv_touched:
+        List of high-privilege paths (CI workflows, install scripts, Dockerfiles)
+        that appear in the diff. When non-empty and the merge conflicted, the
+        conflict path is escalated to ISSUE: unscanned upstream code must not
+        reach GitHub Actions with secrets before the security gate runs.
     deterministic_pass:
         True when no deterministic hard-tripwire scanner fired.
     ai_verdict:
@@ -98,21 +105,34 @@ def decide_action(
             paths=list(gate_own_touched),
         )
 
-    # 4. Test-merge produced git conflicts -> open a PR for human resolution.
+    # 4. Conflict + high-privilege paths: pushing unscanned upstream code that
+    #    includes CI workflows or install scripts would let it run with repo
+    #    secrets before the security gate audits it.  Escalate to ISSUE instead
+    #    of opening a draft PR so nothing reaches GitHub Actions unscanned.
+    _high_priv = high_priv_touched or []
+    if merge_conflicted and _high_priv:
+        paths_str = ", ".join(_high_priv)
+        return Action(
+            kind="ISSUE",
+            reason=f"Merge conflict with high-privilege paths: {paths_str}",
+            paths=list(_high_priv),
+        )
+
+    # 5. Test-merge produced git conflicts -> open a PR for human resolution.
     if merge_conflicted:
         return Action(kind="PR_CONFLICT", reason="Merge conflict")
 
-    # 5. Deterministic scanner found a hard tripwire.
+    # 6. Deterministic scanner found a hard tripwire.
     if not deterministic_pass:
         return Action(kind="ISSUE", reason="Deterministic scanner blocked")
 
-    # 6. AI adjudication flagged or errored.
+    # 7. AI adjudication flagged or errored.
     if ai_verdict != "PASS":
         return Action(kind="ISSUE", reason=f"AI flagged or errored (verdict={ai_verdict})")
 
-    # 7. Diff was too large for automated audit - route to manual review.
+    # 8. Diff was too large for automated audit - route to manual review.
     if manual_fallback:
         return Action(kind="ISSUE", reason="Diff too large for automated audit")
 
-    # 8. All checks clear - safe to auto-merge.
+    # 9. All checks clear - safe to auto-merge.
     return Action(kind="PR_AUTOMERGE", reason="Audit passed")

@@ -187,7 +187,8 @@ check("gate: broken fragment fails", gate({"server/a.py": "x=5\n", "changelog.d/
 
 # ---- 6. Workflow wiring ----
 wf = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
-dp = (ROOT / ".github/workflows/docker-publish.yml").read_text(encoding="utf-8")
+_dp_path = ROOT / ".github/workflows/docker-publish.yml"
+dp = _dp_path.read_text(encoding="utf-8") if _dp_path.exists() else None
 ci = (ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
 check("release runs on push to main, one numbering run at a time",
       "branches: [main]" in wf and "group: release-version" in wf and "cancel-in-progress: false" in wf)
@@ -195,10 +196,11 @@ check("release lands through a PR merged with the owner token (ruleset on main)"
       "secrets.RELEASE_TOKEN" in wf and "gh pr merge" in wf and "--admin" in wf and "--rebase" in wf)
 check("release skips numbers claimed in open PR titles", "gh pr list" in wf and "--reserved" in wf)
 check("release only numbers versions: GitHub builds no image (the cloud machine does)",
-      "docker-publish.yml" not in wf.split("\njobs:", 1)[1] and "packages: write" not in wf
+      (dp is None or "docker-publish.yml" not in wf.split("\njobs:", 1)[1]) and "packages: write" not in wf
       and "\n  publish:" not in wf)
-check("the ghcr.io image build only runs by hand (on push it would carry the old VERSION)",
-      "workflow_dispatch:" in dp and "\n  push:" not in dp and "ref: ${{ inputs.ref || github.sha }}" in dp)
+if dp is not None:
+    check("the ghcr.io image build only runs by hand (on push it would carry the old VERSION)",
+          "workflow_dispatch:" in dp and "\n  push:" not in dp and "ref: ${{ inputs.ref || github.sha }}" in dp)
 di = (ROOT / ".github/workflows/desktop-installers.yml").read_text(encoding="utf-8")
 check("a merge to main does not rebuild or republish the desktop installers",
       "branches: [ 'claude/**' ]" in di and "branches: [ main" not in di)

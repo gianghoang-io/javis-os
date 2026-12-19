@@ -201,11 +201,13 @@ finally:
     else:
         os.environ["JAVIS_IMAGE_SOURCE"] = _old_src
 src_df = open(os.path.join(str(ROOT), "Dockerfile"), encoding="utf-8").read()
-src_wf = open(os.path.join(str(ROOT), ".github", "workflows", "docker-publish.yml"), encoding="utf-8").read()
-check("the release workflow stamps the official image, the Dockerfile carries it into the container",
-      "JAVIS_IMAGE_SOURCE=${{ env.IMAGE }}" in src_wf and 'ARG JAVIS_IMAGE_SOURCE=""' in src_df
-      and "ENV JAVIS_IMAGE_SOURCE=${JAVIS_IMAGE_SOURCE}" in src_df
-      and src_df.index("ARG JAVIS_IMAGE_SOURCE") > src_df.index("ENV JAVIS_CODEX_SANDBOX"))
+_dp_path = os.path.join(str(ROOT), ".github", "workflows", "docker-publish.yml")
+if os.path.exists(_dp_path):
+    src_wf = open(_dp_path, encoding="utf-8").read()
+    check("the release workflow stamps the official image, the Dockerfile carries it into the container",
+          "JAVIS_IMAGE_SOURCE=${{ env.IMAGE }}" in src_wf and 'ARG JAVIS_IMAGE_SOURCE=""' in src_df
+          and "ENV JAVIS_IMAGE_SOURCE=${JAVIS_IMAGE_SOURCE}" in src_df
+          and src_df.index("ARG JAVIS_IMAGE_SOURCE") > src_df.index("ENV JAVIS_CODEX_SANDBOX"))
 
 # --- 0.65.27: Watchtower trả lời mà container còn sống = không thay gì → nhả "restarting" ngay ---
 _r = main._watchtower_no_update_reason

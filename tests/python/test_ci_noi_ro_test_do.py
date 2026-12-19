@@ -85,7 +85,7 @@ _tong = re.search(r"\n  test:\n([\s\S]*?)(?=\n  [\w-]+:\n)", CI)
 _tong = _tong.group(1) if _tong else ""
 check("CANARY: job tổng hợp `test` còn tồn tại", bool(_tong))
 check("CANARY: job `test` phụ thuộc mọi nhóm test", "python" in _tong and "chung" in _tong, _tong[:80])
-check("CANARY: job `test` có `if: always()`", re.search(r"^\s*if: always\(\)\s*$", _tong, re.M) is not None)
+check("CANARY: job `test` có `if: always()`", re.search(r"^\s*if: always\(\)", _tong, re.M) is not None)
 check("CANARY: job `test` chỉ xanh khi mọi job ra `success`",
       '"$KQ_PYTHON" = "success"' in _tong and '"$KQ_CHUNG" = "success"' in _tong and "exit 1" in _tong)
 

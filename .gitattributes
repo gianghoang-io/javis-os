@@ -17,10 +17,11 @@ javis.service text eol=lf
 *.iss       text eol=crlf
 
 # Fork-owned files: always keep our version on merge conflict.
+# deploy_info.py is NOT here: merge=ours would silently drop upstream logic changes
+# to functions beyond the OFFICIAL_IMAGE constant. Let conflicts surface naturally.
 docker-compose.yml              merge=ours
 docker-compose.build.yml        merge=ours
 docker-compose.hostinger.yml    merge=ours
-server/deploy_info.py           merge=ours
 .github/workflows/publish-image.yml  merge=ours
 
 # Nhị phân - không đụng.
