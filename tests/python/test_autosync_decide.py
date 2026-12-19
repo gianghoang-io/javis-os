@@ -293,6 +293,7 @@ if __name__ == "__main__":
     test_open_sync_exists_is_noop()
     test_conflict_is_pr_conflict()
     test_gate_own_and_conflict_is_issue()
+    test_conflict_with_high_priv_is_issue()
     test_gate_own_touched_is_issue_even_when_audit_clean()
     test_deterministic_fail_is_issue()
     test_ai_flag_is_issue()

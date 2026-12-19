@@ -6,13 +6,12 @@ import shutil
 import subprocess
 
 docker = (ROOT / "Dockerfile").read_text(encoding="utf-8")
-_dp_path = ROOT / ".github/workflows/docker-publish.yml"
-workflow = _dp_path.read_text(encoding="utf-8") if _dp_path.exists() else None
+_dp_path = ROOT / ".github/workflows/publish-image.yml"
+workflow = _dp_path.read_text(encoding="utf-8")
 assert "ARG CODEX_CLI_VERSION=" in docker
 assert "@openai/codex@${CODEX_CLI_VERSION}" in docker
-if workflow is not None:
-    assert "npm view @openai/codex@latest version" in workflow
-    assert "CODEX_CLI_VERSION=${{ env.CODEX_CLI_VERSION }}" in workflow
+assert "npm view @openai/codex@latest version" in workflow
+assert "CODEX_CLI_VERSION=${{ env.CODEX_CLI_VERSION }}" in workflow
 
 # Execute the actual installer function with an already installed codex.
 # The old early return would skip npm entirely in this scenario.

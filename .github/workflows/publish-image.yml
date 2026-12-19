@@ -42,6 +42,12 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Get Claude CLI version
+        run: echo "CLAUDE_CLI_VERSION=$(npm view @anthropic-ai/claude-code@latest version)" >> "$GITHUB_ENV"
+
+      - name: Get Codex CLI version
+        run: echo "CODEX_CLI_VERSION=$(npm view @openai/codex@latest version)" >> "$GITHUB_ENV"
+
       - name: Build and push
         run: |
           image="ghcr.io/gianghoang-io/javis-os"
@@ -49,6 +55,8 @@ jobs:
           docker build $cache \
             --build-arg BUILDKIT_INLINE_CACHE=1 \
             --build-arg "JAVIS_IMAGE_SOURCE=$image" \
+            --build-arg "CLAUDE_CLI_VERSION=${{ env.CLAUDE_CLI_VERSION }}" \
+            --build-arg "CODEX_CLI_VERSION=${{ env.CODEX_CLI_VERSION }}" \
             -t "$image:$V" -t "$image:latest" .
           docker push "$image:$V"
           docker push "$image:latest"
