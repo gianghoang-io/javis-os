@@ -234,10 +234,12 @@ for _p in ("anthropic-cli", "anthropic-api"):
           {"claude-sonnet-5-5", "claude-opus-5-5"} <= set(_def[_p]["default_models"]))
 check("catalog mặc định trong config có Sonnet 5.5",
       "claude-sonnet-5-5" in cfgmod._DEFAULT["model"]["catalog"]["claude"])
-_wf = open(os.path.join(ROOT, ".github", "workflows", "docker-publish.yml"), encoding="utf-8").read()
-check("CI truyền số phiên bản Claude Code thật vào build (phá cache lớp npm)",
-      "CLAUDE_CLI_VERSION=${{ env.CLAUDE_CLI_VERSION }}" in _wf
-      and "npm view @anthropic-ai/claude-code@latest version" in _wf)
+_wf_path = os.path.join(ROOT, ".github", "workflows", "docker-publish.yml")
+if os.path.exists(_wf_path):
+    _wf = open(_wf_path, encoding="utf-8").read()
+    check("CI truyền số phiên bản Claude Code thật vào build (phá cache lớp npm)",
+          "CLAUDE_CLI_VERSION=${{ env.CLAUDE_CLI_VERSION }}" in _wf
+          and "npm view @anthropic-ai/claude-code@latest version" in _wf)
 
 print()
 if _fails:

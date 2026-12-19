@@ -50,7 +50,8 @@ jobs:
           HAS_KEY: ${{ secrets.ANTHROPIC_API_KEY != '' }}
         run: |
           run=true
-          if [[ "${{ github.event.pull_request.draft }}" == "true" ]]; then
+          is_draft=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')
+          if [[ "$is_draft" == "true" ]]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
             echo "skip=Draft PR - skipping review"
             exit 0

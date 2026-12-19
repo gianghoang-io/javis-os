@@ -200,6 +200,7 @@ def _conflict_pr_body(action: Action, outcome: MergeOutcome, branch_name: str = 
         f"git checkout {checkout_ref}",
         "# resolve conflicts in your editor",
         "git add -A",
+        'git commit -m "Resolve upstream sync conflicts"',
         "git push",
         "# then mark this PR ready for review",
         "```",
@@ -251,7 +252,7 @@ def run(ops: GitHubOps, cfg: Config) -> Action:
     if not outcome.has_changes:
         return Action(kind="NOOP", reason="No upstream changes")
 
-    # Step 3b: short-circuit on conflict — skip scanners and AI adjudication.
+    # Step 3b: short-circuit on conflict - skip scanners and AI adjudication.
     # Classify paths so the gate-own tamper check still fires even on a conflicted merge.
     if outcome.conflicted:
         path_classes = classify_paths(outcome.changed_paths)
@@ -259,6 +260,7 @@ def run(ops: GitHubOps, cfg: Config) -> Action:
             has_upstream_changes=outcome.has_changes,
             merge_conflicted=outcome.conflicted,
             gate_own_touched=path_classes.gate_own,
+            high_priv_touched=path_classes.high_priv,
             deterministic_pass=True,   # placeholder: gate-own or conflict decides first
             ai_verdict="PASS",         # placeholder
             manual_fallback=False,     # placeholder
@@ -345,7 +347,7 @@ def _execute(
 
     if action.kind == "PR_CONFLICT":
         assert outcome is not None, "PR_CONFLICT requires a MergeOutcome"
-        # Push the branch now — run() suppresses the push inside create_branch_from_merge
+        # Push the branch now - run() suppresses the push inside create_branch_from_merge
         # via skip_push=True (same pattern as PR_AUTOMERGE). The branch must exist on GitHub
         # before open_pr can reference it.
         ops.push_branch(branch)

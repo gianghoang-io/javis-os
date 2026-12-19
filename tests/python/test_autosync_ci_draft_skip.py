@@ -130,15 +130,16 @@ def test_review_has_ready_for_review_type():
 
 def test_review_gate_has_draft_guard():
     review = _read(ROOT / ".github/workflows/review.yml")
-    # The draft guard uses the template expression for the draft state
+    # The draft guard uses a live API call (not the frozen event payload) so a re-run after
+    # ready_for_review still sees the current draft state rather than the state at trigger time.
     check(
-        "review.yml: gate step contains draft guard logic",
-        "pull_request.draft" in review and "draft" in review.lower(),
+        "review.yml: gate step reads draft state via live API (isDraft)",
+        "isDraft" in review and "is_draft" in review,
     )
-    # More specific: the gate step should exit early when draft is true
+    # The gate step should exit early when draft is true
     check(
         "review.yml: gate step sets run=false for draft PRs",
-        "run=false" in review and "draft" in review,
+        "run=false" in review and "is_draft" in review,
     )
 
 
