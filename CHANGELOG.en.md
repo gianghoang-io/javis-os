@@ -150,6 +150,9 @@ Format: each release is a `## [x.y.z] - date` block, with changes grouped under 
 - A granted Grok reads files with its own tools only; files are written through Javis's tools, with that person's rights. Grok's own web tools are off; web search goes through Javis's tools. An unknown step stops the turn.
 - A granted Antigravity runs its own tools in an empty scratch folder. Reaching outside it or running a command is still always refused.
 - A warning and a label for each engine, for the member screen to reuse.
+- **Autosync now handles conflicts gracefully.** When an upstream sync produces conflicts in non-owned files, the pipeline commits the conflict markers to the branch, opens a draft PR with resolution steps, and skips scan/AI adjudication - replacing the previous behaviour of opening an Issue.
+- **merge=ours for PROTECTED files.** `.gitattributes` now registers `merge=ours` for all fork-owned files (`docker-compose*.yml`, `server/deploy_info.py`, `.github/workflows/publish-image.yml`) so upstream changes to those files auto-resolve without conflict.
+- **Draft PR guard for CI and reviewer.** All jobs in `ci.yml` and `review.yml` now skip draft PRs and re-trigger automatically when the PR is marked ready for review.
 ### Security
 - The grant is asked again while the turn runs, each time the engine reports something. Taken back, the turn stops and its text is dropped.
 - Every grant and every revoke is written to the security log.
@@ -193,21 +196,6 @@ Format: each release is a `## [x.y.z] - date` block, with changes grouped under 
 ### Security
 - **Antigravity turns of chatbots and of accounts other than the owner no longer read or write the machine's shared temp folder.** Measured on a real machine: Antigravity asks permission before anything outside its working folder, except the system temp folder. Each turn now gets its own temp folder inside its own empty folder, so agy reaches nothing outside without Javis refusing it.
 - **The Antigravity bot isolation tests now really run in CI.** The file had no runner, so CI reported it green without checking anything.
-## [0.750.0] - 2026-12-19
-### Added
-- **Autosync now handles conflicts gracefully.** When an upstream sync produces conflicts in non-owned files, the pipeline commits the conflict markers to the branch, opens a draft PR with resolution steps, and skips scan/AI adjudication - replacing the previous behaviour of opening an Issue.
-- **merge=ours for PROTECTED files.** `.gitattributes` now registers `merge=ours` for all fork-owned files (`docker-compose*.yml`, `server/deploy_info.py`, `.github/workflows/publish-image.yml`) so upstream changes to those files auto-resolve without conflict.
-- **Draft PR guard for CI and reviewer.** All jobs in `ci.yml` and `review.yml` now skip draft PRs and re-trigger automatically when the PR is marked ready for review.
-
-## [0.749.1] - 2026-12-19
-### Fixed
-- **Fix invalid semgrep flag in the autosync security gate.** The scanner passed `--disable-nosemgrep` (not a real flag), so semgrep exited with code 2 and the gate always blocked fail-closed - semgrep never actually scanned. Changed to the correct `--disable-nosem`.
-
-## [0.749.0] - 2026-12-19
-### Added
-- **Automated upstream sync with security gate.** Daily workflow fetches changes from upstream, runs hybrid security audit (gitleaks, semgrep, bandit, osv-scanner plus custom checks and AI adjudication), opens a PR and auto-merges if audit is clean. Requires fine-grained PAT to ensure PR triggers CI and review. See `docs/upstream-autosync-setup.md` for setup instructions.
-### Fixed
-- **Fix autosync GhCli wiring.** Sync branch now carries upstream content rather than base tree. External scanners run against the merged tree. URL upstreams (https://) resolve via FETCH_HEAD instead of `git rev-parse`. `REVIEW_MODEL` env var is read.
 
 ## [0.748.0] - 2026-12-16
 ### Added

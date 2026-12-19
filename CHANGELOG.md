@@ -148,6 +148,9 @@ Lịch sử phiên bản Javis OS. Bản mới nhất ở trên cùng. Xem ngay 
 - Grok được cấp chỉ đọc file bằng công cụ của nó, ghi file đi qua công cụ của Javis theo quyền của người đó. Công cụ web riêng của Grok bị tắt, tìm web đi qua công cụ của Javis. Bước nào lạ là lượt dừng.
 - Antigravity được cấp chạy công cụ riêng trong một thư mục nháp trống. Ra ngoài thư mục đó hay chạy lệnh máy vẫn luôn bị từ chối.
 - Câu cảnh báo và nhãn cho từng bộ não, để màn quản lý thành viên dùng lại.
+- **Autosync xử lý conflict hợp lý hơn.** Khi đồng bộ upstream sinh ra conflict ở file không thuộc sở hữu, pipeline commit marker conflict lên nhánh, mở draft PR kèm hướng dẫn resolve, và bỏ qua bước scan/AI - thay vì mở Issue như trước.
+- **merge=ours cho file PROTECTED.** `.gitattributes` cấu hình `merge=ours` cho các file fork tự quản (`docker-compose*.yml`, `server/deploy_info.py`, `.github/workflows/publish-image.yml`) để upstream không ghi đè được.
+- **Draft PR guard cho CI và reviewer.** Các job trong `ci.yml` và `review.yml` tự động bỏ qua draft PR và chạy lại khi PR được mark ready for review.
 ### Bảo mật
 - Quyền được hỏi lại trong lúc lượt chạy, mỗi khi engine báo việc mới. Bị rút là lượt dừng và bỏ phần chữ.
 - Mỗi lần cấp hoặc rút đều ghi vào nhật ký bảo mật.
@@ -191,22 +194,6 @@ Lịch sử phiên bản Javis OS. Bản mới nhất ở trên cùng. Xem ngay 
 ### Bảo mật
 - **Lượt Antigravity của chatbot và của tài khoản khác chủ không còn đọc ghi được thư mục tạm chung của máy.** Đo trên máy thật cho thấy Antigravity tự xin quyền trước mọi việc ngoài thư mục làm việc của nó, trừ thư mục tạm của hệ thống. Giờ mỗi lượt có thư mục tạm riêng nằm trong thư mục trống của chính lượt đó, nên agy không chạm được gì bên ngoài mà không bị Javis từ chối.
 - **Bộ test cách ly bot Antigravity giờ chạy thật trên CI.** Trước đây file test thiếu đoạn chạy nên CI báo xanh mà không kiểm gì.
-HEAD
-## [0.750.0] - 2026-12-19
-### Thêm mới
-- **Autosync xử lý conflict hợp lý hơn.** Khi đồng bộ upstream sinh ra conflict ở file không thuộc sở hữu, pipeline commit marker conflict lên nhánh, mở draft PR kèm hướng dẫn resolve, và bỏ qua bước scan/AI - thay vì mở Issue như trước.
-- **merge=ours cho file PROTECTED.** `.gitattributes` cấu hình `merge=ours` cho các file fork tự quản (`docker-compose*.yml`, `server/deploy_info.py`, `.github/workflows/publish-image.yml`) để upstream không ghi đè được.
-- **Draft PR guard cho CI và reviewer.** Các job trong `ci.yml` và `review.yml` tự động bỏ qua draft PR và chạy lại khi PR được mark ready for review.
-
-## [0.749.1] - 2026-12-19
-### Sửa lỗi
-- **Sửa cờ semgrep không hợp lệ trong cổng bảo mật autosync.** Scanner dùng `--disable-nosemgrep` (không tồn tại), khiến semgrep thoát với mã 2 và cổng luôn bị chặn fail-closed - semgrep chưa từng quét được lần nào. Đổi thành cờ đúng `--disable-nosem`.
-
-## [0.749.0] - 2026-12-19
-### Thêm mới
-- **Đồng bộ hóa tự động từ upstream với cổng bảo mật.** Workflow hàng ngày tìm nạp thay đổi từ upstream, chạy kiểm tra bảo mật hybrid (gitleaks, semgrep, bandit, osv-scanner cộng bộ kiểm tra tùy chỉnh + AI adjudication), mở PR và tự động hợp nhất nếu kiểm tra sạch. Yêu cầu token dùng một lần (PAT) để bảo đảm PR kích hoạt CI và review. Xem `docs/upstream-autosync-setup.md` để cấu hình.
-### Sửa lỗi
-- **Sửa lỗi kết nối GhCli trong autosync.** Nhánh đồng bộ giờ mang nội dung upstream thay vì cây cơ sở. Quét ngoài chạy trên cây đã merge. URL upstream (https://) được xử lý bằng FETCH_HEAD thay vì `git rev-parse`. `REVIEW_MODEL` được đọc từ biến môi trường.
 
 ## [0.748.0] - 2026-12-16
 ### Thêm mới
