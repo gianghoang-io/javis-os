@@ -35,7 +35,6 @@ jobs:
   python:
     name: Test Python (nhóm ${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     # Lưới an toàn cuối: bình thường ~10-13 phút. Từng file đã có hạn 20 phút (`--timeout 1200`), nên chạm mốc này
     # nghĩa là chính tests/run.py kẹt. Thiếu dòng này thì GitHub chờ tới trần mặc định 6 tiếng (lượt 26/10 treo 52 phút).
     timeout-minutes: 45
@@ -117,7 +116,6 @@ jobs:
   chung:
     name: Byte-compile, import, test JS
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
 
@@ -176,7 +174,6 @@ jobs:
   windows-newest:
     name: Windows, newest Python (server starts)
     runs-on: windows-latest
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     defaults:
       run:
         shell: bash
@@ -238,7 +235,6 @@ jobs:
   changelog:
     name: Changelog fragment
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
         with:
@@ -263,7 +259,7 @@ jobs:
   # tức là PR có test đỏ vẫn merge được. Không dùng `!cancelled()` vì cùng lý do: huỷ lượt chạy thì check này phải đỏ.
   test:
     needs: [python, chung, changelog, windows-newest]
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft == false)
+    if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Mọi nhóm test đều phải xanh
@@ -289,7 +285,6 @@ jobs:
   do-anh:
     name: Đo kích thước ảnh Docker
     runs-on: ubuntu-latest
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
     steps:
       - uses: actions/checkout@v4
       - name: Build ảnh (không đẩy) và đọc kích thước từng lớp

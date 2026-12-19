@@ -1,12 +1,13 @@
-"""Tests that ci.yml and review.yml skip draft PRs correctly.
+"""Tests that ci.yml and review.yml handle draft PRs correctly.
 
     python tests/run.py test_autosync_ci_draft_skip -v
 
 These tests cover:
 - ci.yml has ready_for_review in pull_request types
-- ci.yml has the draft guard on every job
+- ci.yml does NOT have frozen draft guards (re-run attack vector - removed)
 - review.yml has ready_for_review in pull_request types (already present)
-- review.yml gate step contains draft guard logic
+- review.yml gate step contains draft guard logic using live API
+- review.yml draft skip exits 1 (not 0) so the check shows red on drafts
 """
 import sys
 from pathlib import Path
@@ -30,27 +31,6 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def _job_names_from_yaml(text: str) -> list:
-    """Return top-level job keys by parsing lines under 'jobs:'."""
-    import re
-    # Find the jobs: block and extract job keys (4-space or 2-space indented identifiers)
-    in_jobs = False
-    names = []
-    for line in text.splitlines():
-        if re.match(r'^jobs\s*:', line):
-            in_jobs = True
-            continue
-        if in_jobs:
-            # A top-level key inside jobs: is indented with exactly 2 spaces
-            m = re.match(r'^  ([a-zA-Z0-9_-]+)\s*:', line)
-            if m:
-                names.append(m.group(1))
-            # A top-level (non-indented) keyword that is not a continuation ends jobs:
-            elif re.match(r'^[a-zA-Z]', line):
-                in_jobs = False
-    return names
-
-
 # ---------------------------------------------------------------------------
 # Test 1: ci.yml has ready_for_review in pull_request types
 # ---------------------------------------------------------------------------
@@ -64,52 +44,18 @@ def test_ci_has_ready_for_review_type():
 
 
 # ---------------------------------------------------------------------------
-# Test 2: ci.yml has the draft guard string somewhere
+# Test 2: ci.yml does NOT contain frozen draft guards (re-run attack vector)
+# Draft guards that read github.event.pull_request.draft use the frozen event
+# payload and can be bypassed by re-running a job after marking ready_for_review.
+# CI runs on all PRs including drafts; review.yml uses the live API instead.
 # ---------------------------------------------------------------------------
 
-def test_ci_has_draft_guard_string():
+def test_ci_no_frozen_draft_guard():
     ci = _read(ROOT / ".github/workflows/ci.yml")
     check(
-        "ci.yml: contains 'github.event.pull_request.draft == false'",
-        "github.event.pull_request.draft == false" in ci,
+        "ci.yml: does NOT contain frozen draft guard 'pull_request.draft'",
+        "pull_request.draft" not in ci,
     )
-
-
-# ---------------------------------------------------------------------------
-# Test 3: every job in ci.yml has the draft guard if: condition
-# ---------------------------------------------------------------------------
-
-def test_ci_every_job_has_draft_guard():
-    ci = _read(ROOT / ".github/workflows/ci.yml")
-    job_names = _job_names_from_yaml(ci)
-    check(
-        "ci.yml: found at least one job",
-        len(job_names) > 0,
-        f"got {job_names!r}",
-    )
-
-    draft_guard = "github.event.pull_request.draft == false"
-
-    # Split the YAML text into per-job sections so we can check each one
-    # individually. We rely on the fact that each job starts at "  <name>:\n"
-    # and ends at the next "  <name>:\n" or end-of-file.
-    import re
-    job_positions = []
-    for name in job_names:
-        # Find the position of "  <name>:\n" in the text
-        pattern = rf'\n  {re.escape(name)}\s*:'
-        m = re.search(pattern, ci)
-        if m:
-            job_positions.append((name, m.start()))
-
-    for idx, (name, start) in enumerate(job_positions):
-        end = job_positions[idx + 1][1] if idx + 1 < len(job_positions) else len(ci)
-        job_block = ci[start:end]
-        check(
-            f"ci.yml: job '{name}' has draft guard if:",
-            draft_guard in job_block,
-            f"block snippet: {job_block[:300]!r}",
-        )
 
 
 # ---------------------------------------------------------------------------
@@ -144,15 +90,29 @@ def test_review_gate_has_draft_guard():
 
 
 # ---------------------------------------------------------------------------
+# Test 6: review.yml draft skip uses exit 1 so check shows red on drafts
+# ---------------------------------------------------------------------------
+
+def test_review_draft_exits_nonzero():
+    review = _read(ROOT / ".github/workflows/review.yml")
+    # exit 0 would make the Claude review check show green even though no review ran.
+    # exit 1 is required so the check shows red until the PR is marked ready.
+    check(
+        "review.yml: draft skip does NOT use exit 0 (would silently pass the check)",
+        "exit 0" not in review,
+    )
+
+
+# ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
     test_ci_has_ready_for_review_type()
-    test_ci_has_draft_guard_string()
-    test_ci_every_job_has_draft_guard()
+    test_ci_no_frozen_draft_guard()
     test_review_has_ready_for_review_type()
     test_review_gate_has_draft_guard()
+    test_review_draft_exits_nonzero()
 
     if _fails:
         print(f"\nFAILED: {len(_fails)} check(s): {', '.join(_fails)}")

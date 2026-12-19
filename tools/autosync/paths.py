@@ -61,6 +61,14 @@ HIGH_PRIV_GLOBS: tuple[str, ...] = (
     "*/docker-compose*.yml",
     # ALL GitHub Actions workflows
     ".github/workflows/*",
+    # Packaging directory (triggers desktop-installers.yml on upstream)
+    "packaging",
+    "packaging/*",
+    "packaging/**",
+    # Executable scripts in bin/
+    "bin/*.sh",
+    # Translation check script (executed by translations.yml on upstream)
+    "tools/check_translations.py",
 )
 
 
