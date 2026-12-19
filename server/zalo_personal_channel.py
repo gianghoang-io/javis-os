@@ -50,6 +50,7 @@ from typing import Any, Dict, List, Optional
 import config as cfgmod
 import localefmt
 import conversations
+import zalo_deletions
 import zalo_e2ee
 import zalo_push
 import zalo_sent_ledger
@@ -329,6 +330,9 @@ def _chua_ro_loai(msg: dict, ten: dict) -> bool:
 
 
 def _loai_tin(msg: dict) -> str:
+    event = zalo_deletions.kind(msg)
+    if event:
+        return event
     t = str(_lay(msg, "type", "msgType", "message_type", mac_dinh="text") or "text").lower()
     if t in conversations.LOAI_TIN:
         return t
@@ -575,13 +579,29 @@ def chuan_hoa_tin(conn: dict, msg: dict, ten: Dict[str, dict]) -> Optional[dict]
         return None
     th = ten.get(thread) or {}
     nhom = _la_nhom(msg, th)
+    loai = _loai_tin(msg)
+    base = {
+        "channel": KENH,
+        "account_id": conn["id"],
+        "account_name": conn.get("label") or "Zalo",
+        "bot_id": "",
+        "external_chat_id": thread,
+        "chat_type": "group" if nhom else "private",
+        "chat_title": str(th.get("name") or "") if nhom else "",
+        "external_message_id": str(_lay(msg, "id", "msgId", "message_id", mac_dinh="") or ""),
+        "created_at": _ts(_lay(msg, "ts", "timestamp", "time", mac_dinh=0)),
+    }
+    if loai in ("delete", "recall"):
+        notice = zalo_deletions.notice(msg, loai, base["external_message_id"], base["created_at"])
+        return {**base, **notice}
     sender_id = str(_lay(msg, "from", "senderId", "sender_id", "uidFrom", mac_dinh="") or "").strip()
     sender_name = str(_lay(msg, "senderName", "sender_name", "fromName", "dName", mac_dinh="") or "").strip()
     if not sender_name and not nhom:
         sender_name = str(th.get("name") or "")
     card = link_card(msg)
     location = None if card else location_of(msg)
-    loai = "text" if card or location else _loai_tin(msg)
+    if card or location:
+        loai = "text"
     from zalo_attachments import normalize as normalize_attachment
     text = _lay(msg, "text", "content", "msg", "message", mac_dinh="")
     if card:
@@ -614,21 +634,13 @@ def chuan_hoa_tin(conn: dict, msg: dict, ten: Dict[str, dict]) -> Optional[dict]
         text = bot_reaction.describe(localefmt.chu("Bên mình", "We") if cua_minh else (sender_name or sender_id),
                                      reaction)
     return {
-        "channel": KENH,
-        "account_id": conn["id"],
-        "account_name": conn.get("label") or "Zalo",
-        "bot_id": "",
-        "external_chat_id": thread,
-        "chat_type": "group" if nhom else "private",
-        "chat_title": str(th.get("name") or "") if nhom else "",
+        **base,
         # Tin do CHÍNH chủ gửi (từ điện thoại) là tin người thật, không phải tin khách.
         "sender_type": "human" if cua_minh else "customer",
         "sender_id": "" if cua_minh else (sender_id or ("" if nhom else thread)),
         "sender_name": sender_name,
         "message_type": loai,
         "text": text,
-        "external_message_id": str(_lay(msg, "id", "msgId", "message_id", mac_dinh="") or ""),
-        "created_at": _ts(_lay(msg, "ts", "timestamp", "time", mac_dinh=0)),
         "metadata": dict({k: (_reply_readable(msg.get(k)) if k == "replyTo" else msg.get(k))
                           for k in ("replyTo", "mentions", "mediaUrl", "url", "fileName", "cliMsgId")
                           if msg.get(k) not in (None, "")},
@@ -1197,6 +1209,15 @@ def _ghi_lo(conn: dict, tin: list, ten: dict) -> tuple:
     for m in tin:
         ev = chuan_hoa_tin(conn, m, ten)
         if not ev:
+            continue
+        if ev["sender_type"] == "system":
+            # Neither a customer turn nor a manual reply from the owner's phone.
+            kq = conversations.ghi_su_kien(ev, dem_chua_doc=False)
+            if kq.get("ok"):
+                if kq.get("trung"):
+                    trung += 1
+                else:
+                    moi += 1
             continue
         if ev.get("message_type") == "reaction":
             # A reaction (0.334.0) is never the owner typing and never an echo of a sentence: it goes to the inbox as
@@ -1803,8 +1824,9 @@ def anh_rieng_gan_day(conn_id: str, thread: str, now: Optional[float] = None) ->
 _VIEC: set = set()                  # giữ tham chiếu task đang chạy, kẻo bị thu gom giữa chừng
 _GOM: Dict[tuple, dict] = {}        # (conn_id, thread) -> {"evs": [...], "cuoi": ts}: chat riêng đang chờ khách nhắn xong
 _NONG: Dict[str, float] = {}        # conn_id -> giờ thấy tin khách chat riêng gần nhất (đọc dày, xem `_nhip_cua`)
-_SEQ: Dict[tuple, int] = {}         # (conn_id, thread) -> số tin khách chat riêng CÓ CHỮ đã thấy (xem "Câu trả lời đã cũ")
-_BO_DO: Dict[tuple, dict] = {}      # (conn_id, thread) -> {"texts": [...], "n": số lần bỏ, "luc": giờ}: tin khách của câu trả lời đã bỏ
+_SEQ: Dict[tuple, int] = {}         # (conn_id, thread) -> số tin khách chat riêng CÓ CHỮ đã thấy (xem "Câu trả lời đã cũ");
+                                    # (conn_id, group, sender) -> the same per group member (issue #2372)
+_BO_DO: Dict[tuple, dict] = {}      # same keys -> {"texts": [...], "n": số lần bỏ, "luc": giờ}: tin khách của câu trả lời đã bỏ
 _ID_MINH: Dict[str, dict] = {}      # conn_id -> {"uid", "ten"} của CHÍNH nick này, học từ tin của nó
 
 # The Zalo connection can restart without replaying an own message. Retain only
@@ -2521,9 +2543,12 @@ def _chay(tb: Any, ev: dict) -> None:
 # chat riêng trong `NONG_GIAY` giây qua được đọc mỗi `NHIP_NHANH` giây (`_nhip_cua`). `zalo_get_messages`
 # đọc bộ đệm của tiến trình MCP trên máy, không hỏi máy chủ Zalo, và chỉ tài khoản đang nóng đọc dày.
 #
-# NHÓM không gom: ở nhóm mỗi tin còn đi qua nhận diện tag và bộ phán xử (nhớ ngữ cảnh theo từng tin,
-# đúng thứ tự giữa nhiều người), gộp tin của một người là đổi những thứ đó. Chế độ Tự đánh giá vẫn
-# chờ `NHUONG_GIAY` như cũ.
+# NHÓM không chờ trước: ở nhóm mỗi tin còn đi qua nhận diện tag và bộ phán xử (nhớ ngữ cảnh theo từng tin,
+# đúng thứ tự giữa nhiều người), và tin gọi bot được trả lời ngay. Issue #2372: messages of ONE member that come
+# close together still end in one answer, by the same idea as "Câu trả lời đã cũ" below, keyed by (group, sender):
+# a member's message that will be answered makes that member's earlier answer still being written stale, and photos
+# the member sends while their own call is being answered join it (`channels.zalo_personal.Transport.xu_ly`). Other
+# members' messages are never merged into it. Chế độ Tự đánh giá vẫn chờ `NHUONG_GIAY` như cũ.
 CHO_KHACH_IM = 5        # giây khách phải im ở chat riêng trước khi bot trả lời; 0 = giao từng tin ngay như trước 0.128.0
 MAX_GOM_TIN = 50        # trần số tin giữ cho một cuộc chat đang gom (người lạ dán cả trăm dòng thì không phình theo)
 MAX_FILE_GOP = 5        # trần số file một lượt gộp mang theo để tải (gửi cả chục file thì lấy mấy file cuối)
@@ -2682,6 +2707,9 @@ def xa_hang_cho(conn_id: str, luc: Optional[float] = None) -> int:
 # chữ của khách trong lượt đó được giữ lại (`bo_do_gui`) để lượt kế tiếp, vốn đang chờ khoá cuộc chat, đọc
 # cùng tin mới và trả lời MỘT lần (`lay_bo_do`). Tối đa `MAX_BO_DO` lần liền, để khách nhắn mãi không bao giờ
 # nhận được câu nào.
+#
+# Groups (issue #2372) use the same counters per member (`group_turn_seq`): there is no wait before a turn, so it only
+# joins what one member sends while the bot is still answering that member.
 MAX_BO_DO = 3           # số lần liền một cuộc chat được bỏ câu đã cũ; tới đó thì gửi dù khách còn nhắn thêm
 BO_DO_TUOI = 300        # giây: chữ giữ lại quá cũ thì bỏ, không trộn vào một cuộc trò chuyện đã nguội
 
@@ -2693,21 +2721,46 @@ def _dong_dau_seq(ev: dict, khoa: tuple) -> dict:
     return dict(ev, metadata=md)
 
 
-def co_tin_moi(conn_id: str, thread: str, seq_cuoi: int) -> bool:
-    """Từ lúc lượt có dấu `seq_cuoi` được giao, khách có nhắn thêm chữ vào cuộc chat này không."""
-    return _SEQ.get((str(conn_id), str(thread)), 0) > int(seq_cuoi)
+def _turn_key(conn_id: str, thread: str, sender: str = "") -> tuple:
+    """Key of one person's turns: the chat in a private chat; the chat AND the sender in a group (issue #2372), so one
+    member's messages never make another member's answer stale or ride along in it."""
+    return (str(conn_id), str(thread), str(sender)) if sender else (str(conn_id), str(thread))
 
 
-def bo_do_gui(conn_id: str, thread: str, texts: List[str], n: int) -> None:
-    """Giữ chữ của khách trong một lượt có câu trả lời đã bỏ, cho lượt kế tiếp đọc lại."""
+def co_tin_moi(conn_id: str, thread: str, seq_cuoi: int, sender: str = "") -> bool:
+    """Từ lúc lượt có dấu `seq_cuoi` được giao, khách có nhắn thêm chữ vào cuộc chat này không. `sender` (group): the
+    count of that one member, see `group_turn_seq`."""
+    return _SEQ.get(_turn_key(conn_id, thread, sender), 0) > int(seq_cuoi)
+
+
+def group_turn_seq(conn_id: str, thread: str, sender: str) -> int:
+    """Issue #2372: one more message of this group member is on its way to a turn (or photos that join the member's
+    turn still being answered). Returns the new count: a turn of the same member stamped with a smaller one is stale."""
+    k = _turn_key(conn_id, thread, sender)
+    if len(_SEQ) > 5000:
+        # Only a live turn compares against these counts, and a group key is made again on its member's next message.
+        for x in [x for x in _SEQ if len(x) == 3]:
+            _SEQ.pop(x, None)
+    _SEQ[k] = _SEQ.get(k, 0) + 1
+    return _SEQ[k]
+
+
+def bo_do_gui(conn_id: str, thread: str, texts: List[str], n: int, sender: str = "", photos=None,
+              called: bool = False) -> None:
+    """Giữ chữ của khách trong một lượt có câu trả lời đã bỏ, cho lượt kế tiếp đọc lại. Group turns (issue #2372) also
+    keep the photos the dropped turn showed (`[{url, msg}]`) and whether that member had called the bot."""
     texts = [t for t in texts if str(t or "").strip()]
-    if texts:
-        _BO_DO[(str(conn_id), str(thread))] = {"texts": texts[-MAX_GOM_TIN:], "n": int(n), "luc": time.time()}
+    photos = [x for x in (photos or []) if isinstance(x, dict) and x.get("url")]
+    if texts or photos:
+        o = {"texts": texts[-MAX_GOM_TIN:], "n": int(n), "luc": time.time()}
+        if sender:
+            o.update(photos=photos[-MAX_GOM_TIN:], called=bool(called))
+        _BO_DO[_turn_key(conn_id, thread, sender)] = o
 
 
-def lay_bo_do(conn_id: str, thread: str, now: Optional[float] = None) -> dict:
+def lay_bo_do(conn_id: str, thread: str, now: Optional[float] = None, sender: str = "") -> dict:
     """Lấy (và xoá) chữ khách của các câu trả lời đã bỏ của cuộc chat này; trống nếu không có hay đã nguội."""
-    o = _BO_DO.pop((str(conn_id), str(thread)), None) or {}
+    o = _BO_DO.pop(_turn_key(conn_id, thread, sender), None) or {}
     now = time.time() if now is None else now
     if not o or now - float(o.get("luc") or 0) > BO_DO_TUOI:
         return {}
