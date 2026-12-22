@@ -95,4 +95,4 @@ yt-dlp>=2026.8.19
 # trả một câu báo thiếu thư viện thay cho chữ.
 # 6.21.4 (2026-11-10): 6.18.1 had 21 advisories, all of the same kind: a crafted PDF sends the parser into an endless
 # loop or makes it allocate without bound. Javis reads PDFs that strangers control (web pages, files customers send).
-pypdf==6.21.4
+pypdf==7.2.0
